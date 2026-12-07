@@ -40,17 +40,19 @@ export default function HomePage() {
   const [totalStockValue, setTotalStockValue] = useState(0);
   const [boms, setBoms] = useState([]);
   const [poCount, setPoCount] = useState(0);
+  const [tallyPoCount, setTallyPoCount] = useState(0);
   const [piCount, setPiCount] = useState(0);
   const [invCount, setInvCount] = useState(0);
   const [syncingAll, setSyncingAll] = useState(false);
 
   async function refreshAll() {
     try {
-      const [st, stockRes, bomRes, poRes, piRes, invRes] = await Promise.all([
+      const [st, stockRes, bomRes, poRes, tallyPoRes, piRes, invRes] = await Promise.all([
         apiFetch("/api/tally/status").catch((e) => ({ connected: false, url: "http://127.0.0.1:9000", status: e.message })),
         apiFetch("/api/stock").catch(() => ({ items: [], total_stock_value: 0 })),
         apiFetch("/api/boms").catch(() => ({ boms: [] })),
         apiFetch("/api/purchase-orders").catch(() => ({ purchase_orders: [] })),
+        apiFetch("/api/purchase-orders/tally").catch(() => ({ purchase_orders: [] })),
         apiFetch("/api/proforma").catch(() => ({ proforma_invoices: [] })),
         apiFetch("/api/invoices").catch(() => ({ invoices: [] })),
       ]);
@@ -59,6 +61,7 @@ export default function HomePage() {
       setTotalStockValue(stockRes.total_stock_value || 0);
       setBoms(bomRes.boms || []);
       setPoCount((poRes.purchase_orders || []).length);
+      setTallyPoCount((tallyPoRes.purchase_orders || []).length);
       setPiCount((piRes.proforma_invoices || []).length);
       setInvCount((invRes.invoices || []).length);
     } catch {
@@ -206,8 +209,8 @@ export default function HomePage() {
                 className="border border-border bg-surface p-5 text-left transition-colors hover:border-foreground"
               >
                 <div className="font-mono text-[10px] uppercase tracking-wider text-muted">Purchase Orders</div>
-                <div className="mt-2 font-mono text-2xl font-semibold text-foreground">{poCount}</div>
-                <div className="mt-1 font-mono text-xs text-muted">Create &amp; push POs to Tally</div>
+                <div className="mt-2 font-mono text-2xl font-semibold text-foreground">{poCount + tallyPoCount}</div>
+                <div className="mt-1 font-mono text-xs text-muted">{poCount} app · {tallyPoCount} Tally</div>
               </button>
               <button
                 onClick={() => setActiveTab("bom")}

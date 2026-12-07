@@ -652,6 +652,7 @@ def create_tally_purchase_order(po_payload: dict) -> dict:
 
     narration = f"PO: {po_number} | Ordered For: {po_payload.get('ordered_for') or '-'} | {po_payload.get('remarks') or ''}".strip()
     remote_id = f"AKFD-PO-{po_number}-{uuid.uuid4().hex[:8]}"
+    po_vch_type = settings.TALLY_PO_VOUCHER_TYPE or "Purchase Order"
 
     envelope = f"""<ENVELOPE>
   <HEADER>
@@ -668,9 +669,9 @@ def create_tally_purchase_order(po_payload: dict) -> dict:
     </DESC>
     <DATA>
       <TALLYMESSAGE xmlns:UDF="TallyUDF">
-        <VOUCHER REMOTEID="{remote_id}" VCHTYPE="Purchase Order" ACTION="Create">
+        <VOUCHER REMOTEID="{remote_id}" VCHTYPE="{xml_escape(po_vch_type)}" ACTION="Create">
           <DATE>{date_str}</DATE>
-          <VOUCHERTYPENAME>Purchase Order</VOUCHERTYPENAME>
+          <VOUCHERTYPENAME>{xml_escape(po_vch_type)}</VOUCHERTYPENAME>
           <VOUCHERNUMBER>{xml_escape(po_number)}</VOUCHERNUMBER>
           <PARTYLEDGERNAME>{xml_escape(supplier_name)}</PARTYLEDGERNAME>
           <BASICBASEPARTYNAME>{xml_escape(supplier_name)}</BASICBASEPARTYNAME>
