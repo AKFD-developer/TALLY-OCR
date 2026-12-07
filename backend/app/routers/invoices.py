@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models import PurchaseOrder, ScannedInvoice, StockMovement
 from app.services.costing_service import update_stock_weighted_avg
-from app.services.invoice_ocr import scan_invoice_file
+from app.services.invoice_ocr import auto_crop_document_image, scan_invoice_file
 from app.services.tally_service import push_purchase_voucher_to_tally
 
 router = APIRouter(prefix="/api/invoices", tags=["invoices-ocr"])
@@ -105,7 +105,9 @@ def scan_uploaded_invoice(file: UploadFile = File(...), db: Session = Depends(ge
     saved_path = UPLOAD_DIR / saved_name
     saved_path.write_bytes(content)
 
-    extracted = scan_invoice_file(str(saved_path))
+    cropped_path = auto_crop_document_image(str(saved_path))
+    scan_target = cropped_path or str(saved_path)
+    extracted = scan_invoice_file(scan_target)
 
     # Try auto-matching an open PO by vendor name
     vendor_low = (extracted.get("vendor_name") or "").strip().lower()
@@ -118,6 +120,10 @@ def scan_uploaded_invoice(file: UploadFile = File(...), db: Session = Depends(ge
                 break
 
     extracted["file_path"] = f"/uploads/invoices/{saved_name}"
+    if cropped_path:
+        extracted["cropped_file_path"] = f"/uploads/invoices/{Path(cropped_path).name}"
+    else:
+        extracted["cropped_file_path"] = None
     extracted["suggested_po"] = suggested_po
     return extracted
 
@@ -304,6 +310,47 @@ def push_existing_invoice_to_tally(invoice_id: str, db: Session = Depends(get_db
         inv.status = "SYNCED_TO_TALLY"
     db.commit()
     return {"success": inv.tally_synced, "message": res.get("message"), "invoice": serialize_invoice(inv)}
+
+
+@router.post("/retry-pending")
+def retry_pending_invoices(db: Session = Depends(get_db)):
+    pending = db.query(ScannedInvoice).filter(ScannedInvoice.tally_synced == False).all()  # noqa: E712
+    synced = 0
+    failed = 0
+    for inv in pending:
+        try:
+            items = json.loads(inv.items_json or "[]")
+        except Exception:
+            items = []
+        res = push_purchase_voucher_to_tally(
+            date_str=inv.invoice_date,
+            invoice_number=inv.invoice_number,
+            vendor_name=inv.vendor_name,
+            amount=inv.total_amount,
+            narration=f"Purchase Invoice {inv.invoice_number} from {inv.vendor_name}",
+            items=items,
+            po_no=inv.po_number or None,
+            stock_group=inv.stock_group,
+            extra_charges={
+                "freight_charges": inv.freight_charges,
+                "packing_charges": inv.packing_charges,
+                "other_charges": inv.other_charges,
+                "other_charges_label": inv.other_charges_label,
+                "cgst_amount": inv.cgst_amount,
+                "sgst_amount": inv.sgst_amount,
+                "igst_amount": inv.igst_amount,
+                "round_off": inv.round_off,
+            },
+        )
+        inv.tally_synced = bool(res.get("success"))
+        inv.tally_error = None if inv.tally_synced else res.get("message")
+        if inv.tally_synced:
+            inv.status = "SYNCED_TO_TALLY"
+            synced += 1
+        else:
+            failed += 1
+    db.commit()
+    return {"synced": synced, "failed": failed, "message": f"Retried {len(pending)} pending invoices: {synced} synced, {failed} failed."}
 
 
 @router.delete("/{invoice_id}")

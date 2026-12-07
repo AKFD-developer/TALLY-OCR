@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { CheckCircle2, FileUp, Link2, Plus, Send, Trash2 } from "lucide-react";
+import { AlertTriangle, Camera, CheckCircle2, FileUp, Link2, Plus, Send, Trash2 } from "lucide-react";
 import { apiFetch, formatINR } from "@/lib/api";
 import SearchableInput from "@/components/SearchableInput";
 import { useUiDialog } from "@/components/UiDialogProvider";
@@ -33,6 +33,8 @@ export default function OcrInvoicesTab({ onChanged }) {
   const [gstAmount, setGstAmount] = useState(0);
   const [totalAmount, setTotalAmount] = useState(0);
   const [filePath, setFilePath] = useState("");
+  const [croppedFilePath, setCroppedFilePath] = useState("");
+  const [previewMode, setPreviewMode] = useState("cropped");
   const [ocrSource, setOcrSource] = useState("");
   const [updateStock, setUpdateStock] = useState(true);
   const [pushToTally, setPushToTally] = useState(true);
@@ -98,6 +100,8 @@ export default function OcrInvoicesTab({ onChanged }) {
       setGstAmount(data.gst_amount || 0);
       setTotalAmount(data.total_amount || 0);
       setFilePath(data.file_path || "");
+      setCroppedFilePath(data.cropped_file_path || "");
+      setPreviewMode(data.cropped_file_path ? "cropped" : "original");
       setOcrSource(data.ocr_source || "");
       if (data.suggested_po?.id) {
         setPoId(data.suggested_po.id);
@@ -187,6 +191,7 @@ export default function OcrInvoicesTab({ onChanged }) {
       setGstAmount(0);
       setTotalAmount(0);
       setFilePath("");
+      setCroppedFilePath("");
       setItems([{ item_name: "", quantity: 1, unit: "pcs", rate: 0, gst_percent: Number(gstPercent || 0), total: 0 }]);
       await loadData();
       onChanged?.();
@@ -224,6 +229,49 @@ export default function OcrInvoicesTab({ onChanged }) {
     })),
   ];
 
+  function applyPoToForm(foundPo) {
+    if (!foundPo) return;
+    if (!vendorName && foundPo.supplier_name) setVendorName(foundPo.supplier_name);
+    if (!vendorGst && foundPo.supplier_gst) setVendorGst(foundPo.supplier_gst);
+    const hasEmptyItems = items.length === 1 && !items[0].item_name.trim();
+    if (hasEmptyItems && foundPo.items?.length) {
+      const mapped = foundPo.items.map((it) => {
+        const pendingQty = Math.max(0, Number(it.quantity || 0) - Number(it.received_quantity || 0)) || Number(it.quantity || 1);
+        const rate = Number(it.rate || 0);
+        const gPct = Number(it.gst_percent ?? gstPercent ?? 18);
+        return {
+          item_name: it.item_name,
+          quantity: pendingQty,
+          unit: it.unit || "pcs",
+          rate,
+          gst_percent: gPct,
+          total: Number((pendingQty * rate).toFixed(2)),
+        };
+      });
+      setItems(mapped);
+      recomputeTotals(mapped);
+    }
+  }
+
+  function loadPoItemsExplicit(foundPo) {
+    if (!foundPo?.items?.length) return;
+    const mapped = foundPo.items.map((it) => {
+      const pendingQty = Math.max(0, Number(it.quantity || 0) - Number(it.received_quantity || 0)) || Number(it.quantity || 1);
+      const rate = Number(it.rate || 0);
+      const gPct = Number(it.gst_percent ?? gstPercent ?? 18);
+      return {
+        item_name: it.item_name,
+        quantity: pendingQty,
+        unit: it.unit || "pcs",
+        rate,
+        gst_percent: gPct,
+        total: Number((pendingQty * rate).toFixed(2)),
+      };
+    });
+    setItems(mapped);
+    recomputeTotals(mapped);
+  }
+
   function handlePoInput(val) {
     setPoSearch(val);
     const trimmed = String(val || "").trim();
@@ -236,14 +284,14 @@ export default function OcrInvoicesTab({ onChanged }) {
     if (localMatch) {
       setPoId(localMatch.id);
       setPoNumber(localMatch.po_number);
-      if (!vendorName && localMatch.supplier_name) setVendorName(localMatch.supplier_name);
+      applyPoToForm(localMatch);
       return;
     }
     const tallyMatch = tallyPos.find((p) => p.po_number.toLowerCase() === trimmed.toLowerCase());
     if (tallyMatch) {
       setPoId("");
       setPoNumber(tallyMatch.po_number);
-      if (!vendorName && tallyMatch.supplier_name) setVendorName(tallyMatch.supplier_name);
+      applyPoToForm(tallyMatch);
       return;
     }
     setPoId("");
@@ -258,20 +306,67 @@ export default function OcrInvoicesTab({ onChanged }) {
             <span className="font-mono text-[10px] uppercase tracking-wider text-accent">OCR &amp; Voucher Sync</span>
             <h3 className="text-base font-semibold tracking-tight text-foreground">OCR Invoice Scanning &rarr; Link PO &rarr; Push to Tally</h3>
           </div>
-          <label className="inline-flex cursor-pointer items-center gap-2 bg-foreground px-4 py-2 font-mono text-xs font-medium text-surface transition-colors hover:bg-accent">
-            <FileUp className="h-3.5 w-3.5" />
-            {scanning ? "SCANNING..." : "UPLOAD & SCAN INVOICE"}
-            <input type="file" accept=".pdf,.png,.jpg,.jpeg,.webp" onChange={handleFileUpload} className="hidden" />
-          </label>
+          <div className="flex flex-wrap gap-2">
+            <label className="inline-flex cursor-pointer items-center gap-2 border border-border bg-background px-3.5 py-2 font-mono text-xs font-medium text-foreground transition-colors hover:border-foreground">
+              <Camera className="h-3.5 w-3.5 text-accent" />
+              CAMERA PHOTO
+              <input type="file" accept="image/*" capture="environment" onChange={handleFileUpload} className="hidden" />
+            </label>
+            <label className="inline-flex cursor-pointer items-center gap-2 bg-foreground px-4 py-2 font-mono text-xs font-medium text-surface transition-colors hover:bg-accent">
+              <FileUp className="h-3.5 w-3.5" />
+              {scanning ? "SCANNING..." : "UPLOAD & SCAN INVOICE"}
+              <input type="file" accept=".pdf,.png,.jpg,.jpeg,.webp" onChange={handleFileUpload} className="hidden" />
+            </label>
+          </div>
         </div>
 
         {ocrSource && (
           <div className="mt-3 border border-accent/40 bg-accent/5 px-3 py-2 font-mono text-xs text-foreground">
-            OCR MODE: <strong>{ocrSource}</strong> {filePath ? "· FILE SAVED" : ""}
+            OCR MODE: <strong>{ocrSource}</strong> {croppedFilePath ? "· AUTO-CROPPED" : filePath ? "· FILE SAVED" : ""}
           </div>
         )}
 
-        <form onSubmit={handleSave} className="mt-4 space-y-4">
+        <div className={filePath ? "mt-4 grid grid-cols-1 gap-5 lg:grid-cols-12" : "mt-4"}>
+          {filePath && (
+            <div className="border border-border bg-background p-3 lg:col-span-5 flex flex-col">
+              <div className="flex items-center justify-between border-b border-border pb-2 mb-2">
+                <span className="font-mono text-[10px] uppercase tracking-wider text-accent">Bill Preview</span>
+                {croppedFilePath && (
+                  <div className="flex gap-1 font-mono text-[10px]">
+                    <button
+                      type="button"
+                      onClick={() => setPreviewMode("cropped")}
+                      className={`px-2 py-0.5 ${previewMode === "cropped" ? "bg-foreground text-surface" : "border border-border text-muted"}`}
+                    >
+                      CROPPED
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewMode("original")}
+                      className={`px-2 py-0.5 ${previewMode === "original" ? "bg-foreground text-surface" : "border border-border text-muted"}`}
+                    >
+                      ORIGINAL
+                    </button>
+                  </div>
+                )}
+              </div>
+              {filePath.toLowerCase().endsWith(".pdf") ? (
+                <iframe
+                  src={`${process.env.NEXT_PUBLIC_API_URL || ""}${filePath}`}
+                  className="h-[460px] w-full border border-border bg-surface"
+                  title="Invoice PDF Preview"
+                />
+              ) : (
+                <img
+                  src={`${process.env.NEXT_PUBLIC_API_URL || ""}${previewMode === "cropped" && croppedFilePath ? croppedFilePath : filePath}`}
+                  alt="Uploaded Invoice"
+                  className="max-h-[460px] w-full object-contain border border-border bg-surface"
+                />
+              )}
+            </div>
+          )}
+
+          <form onSubmit={handleSave} className={filePath ? "space-y-4 lg:col-span-7" : "space-y-4"}>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
             <div>
               <label className="block font-mono text-[10px] uppercase tracking-wider text-muted">Invoice Number</label>
@@ -299,8 +394,19 @@ export default function OcrInvoicesTab({ onChanged }) {
 
           {linkedPo && (
             <div className="border border-accent/40 bg-accent/5 p-3 font-mono text-xs text-foreground">
-              <div className="flex items-center gap-1.5 font-semibold">
-                <Link2 className="h-3.5 w-3.5 text-accent" /> LINKED PO: {linkedPo.po_number} ({linkedPo.supplier_name})
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 font-semibold">
+                  <Link2 className="h-3.5 w-3.5 text-accent" /> LINKED PO: {linkedPo.po_number} ({linkedPo.supplier_name})
+                </div>
+                {linkedPo.items?.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => loadPoItemsExplicit(linkedPo)}
+                    className="border border-foreground bg-surface px-2.5 py-1 text-[10px] font-medium text-foreground hover:bg-foreground hover:text-surface"
+                  >
+                    LOAD PO ITEMS
+                  </button>
+                )}
               </div>
               <div className="mt-1 text-[11px] text-muted">
                 Ordered: {(linkedPo.items || []).map((i) => `${i.item_name} (${i.received_quantity != null ? `${i.received_quantity}/` : ""}${i.quantity} ${i.unit} @ ${formatINR(i.rate)})`).join(" | ")}
@@ -322,10 +428,25 @@ export default function OcrInvoicesTab({ onChanged }) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
-                {items.map((it, idx) => (
+                {items.map((it, idx) => {
+                  const poIt = linkedPo?.items?.find(
+                    (pi) => pi.item_name?.trim().toLowerCase() === (it.item_name || "").trim().toLowerCase()
+                  );
+                  const pendingQty = poIt ? Math.max(0, Number(poIt.quantity || 0) - Number(poIt.received_quantity || 0)) : null;
+                  const qtyWarn = poIt && Number(it.quantity || 0) > pendingQty && pendingQty > 0;
+                  const rateWarn = poIt && Number(poIt.rate || 0) > 0 && Number(it.rate || 0) > Number(poIt.rate || 0);
+                  return (
                   <tr key={idx}>
                     <td className="p-2">
                       <input value={it.item_name} onChange={(e) => updateItem(idx, "item_name", e.target.value)} className="w-full border border-border bg-background px-2.5 py-1.5 text-sm focus:border-foreground focus:outline-none" />
+                      {(qtyWarn || rateWarn) && (
+                        <div className="mt-1 inline-flex items-center gap-1 font-mono text-[10px] text-amber-700">
+                          <AlertTriangle className="h-3 w-3" />
+                          {qtyWarn ? `Qty > PO pending (${pendingQty})` : ""}
+                          {qtyWarn && rateWarn ? " · " : ""}
+                          {rateWarn ? `Rate > PO (${formatINR(poIt.rate)})` : ""}
+                        </div>
+                      )}
                     </td>
                     <td className="p-2">
                       <input type="number" step="any" value={it.quantity} onChange={(e) => updateItem(idx, "quantity", e.target.value)} className="w-full border border-border bg-background px-2 py-1.5 font-mono text-xs" />
@@ -355,7 +476,8 @@ export default function OcrInvoicesTab({ onChanged }) {
                       )}
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -517,10 +639,26 @@ export default function OcrInvoicesTab({ onChanged }) {
             </button>
           </div>
         </form>
+        </div>
       </div>
 
       <div className="border border-border bg-surface p-5">
-        <h3 className="border-b border-border pb-3 text-base font-semibold text-foreground">Processed Purchase Invoices ({invoices.length})</h3>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
+          <h3 className="text-base font-semibold text-foreground">Processed Purchase Invoices ({invoices.length})</h3>
+          {invoices.some((i) => !i.tally_synced) && (
+            <button
+              type="button"
+              onClick={async () => {
+                const res = await apiFetch("/api/invoices/retry-pending", { method: "POST" });
+                await showAlert(res.message, "Retry Tally Sync");
+                loadData();
+              }}
+              className="inline-flex items-center gap-1.5 border border-accent/40 bg-accent/10 px-3 py-1.5 font-mono text-[11px] text-accent hover:bg-accent hover:text-surface"
+            >
+              <Send className="h-3 w-3" /> RETRY PENDING
+            </button>
+          )}
+        </div>
         <div className="mt-4 overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead className="border-b border-border bg-background font-mono text-[10px] uppercase tracking-wider text-muted">

@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { ArrowDownUp, RefreshCw, Search } from "lucide-react";
+import { ArrowDownUp, Loader2, RefreshCw, Search } from "lucide-react";
 import { apiFetch, formatINR } from "@/lib/api";
 import SearchableInput from "@/components/SearchableInput";
 import { useUiDialog } from "@/components/UiDialogProvider";
@@ -12,7 +12,9 @@ export default function StockTab({ onStockChanged }) {
   const [movements, setMovements] = useState([]);
   const [search, setSearch] = useState("");
   const [group, setGroup] = useState("all");
+  const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(100);
 
   const [adjName, setAdjName] = useState("");
   const [adjType, setAdjType] = useState("IN");
@@ -21,16 +23,22 @@ export default function StockTab({ onStockChanged }) {
   const [adjRate, setAdjRate] = useState(0);
 
   async function loadStock() {
-    const [stRes, mvRes] = await Promise.all([
-      apiFetch(`/api/stock?search=${encodeURIComponent(search)}&group=${encodeURIComponent(group)}`),
-      apiFetch("/api/stock/movements?limit=30"),
-    ]);
-    setItems(stRes.items || []);
-    setTotalValue(stRes.total_stock_value || 0);
-    setMovements(mvRes.movements || []);
+    setLoading(true);
+    try {
+      const [stRes, mvRes] = await Promise.all([
+        apiFetch(`/api/stock?search=${encodeURIComponent(search)}&group=${encodeURIComponent(group)}`),
+        apiFetch("/api/stock/movements?limit=30"),
+      ]);
+      setItems(stRes.items || []);
+      setTotalValue(stRes.total_stock_value || 0);
+      setMovements(mvRes.movements || []);
+    } finally {
+      setLoading(false);
+    }
   }
 
   useEffect(() => {
+    setVisibleCount(100);
     loadStock();
   }, [search, group]);
 
@@ -165,17 +173,26 @@ export default function StockTab({ onStockChanged }) {
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
-              {items.map((it) => (
-                <tr key={it.id} className="hover:bg-background">
-                  <td className="px-3 py-2 font-medium text-foreground">{it.name}</td>
-                  <td className="px-3 py-2 font-mono text-[11px] text-muted">{it.tally_parent}</td>
-                  <td className="px-3 py-2 text-right font-mono text-xs font-semibold">{it.stock_quantity} {it.unit}</td>
-                  <td className="px-3 py-2 text-right font-mono text-xs">{formatINR(it.valuation_rate)}</td>
-                  <td className="px-3 py-2 text-right font-mono text-xs font-semibold text-foreground">{formatINR(it.total_value)}</td>
-                  <td className="px-3 py-2 font-mono text-[11px] text-muted">{it.rate_source}</td>
+              {loading && !items.length ? (
+                <tr>
+                  <td colSpan={6} className="py-10 text-center font-mono text-xs text-muted">
+                    <Loader2 className="mx-auto mb-2 h-5 w-5 animate-spin text-accent" />
+                    LOADING STOCK ITEMS...
+                  </td>
                 </tr>
-              ))}
-              {!items.length && (
+              ) : (
+                items.slice(0, visibleCount).map((it) => (
+                  <tr key={it.id} className="hover:bg-background">
+                    <td className="px-3 py-2 font-medium text-foreground">{it.name}</td>
+                    <td className="px-3 py-2 font-mono text-[11px] text-muted">{it.tally_parent}</td>
+                    <td className="px-3 py-2 text-right font-mono text-xs font-semibold">{it.stock_quantity} {it.unit}</td>
+                    <td className="px-3 py-2 text-right font-mono text-xs">{formatINR(it.valuation_rate)}</td>
+                    <td className="px-3 py-2 text-right font-mono text-xs font-semibold text-foreground">{formatINR(it.total_value)}</td>
+                    <td className="px-3 py-2 font-mono text-[11px] text-muted">{it.rate_source}</td>
+                  </tr>
+                ))
+              )}
+              {!loading && !items.length && (
                 <tr>
                   <td colSpan={6} className="py-8 text-center font-mono text-xs text-muted">No stock items found.</td>
                 </tr>
@@ -183,6 +200,18 @@ export default function StockTab({ onStockChanged }) {
             </tbody>
           </table>
         </div>
+        {items.length > visibleCount && (
+          <div className="mt-3 flex items-center justify-between border-t border-border pt-3 font-mono text-xs text-muted">
+            <span>Showing {visibleCount} of {items.length} items</span>
+            <button
+              type="button"
+              onClick={() => setVisibleCount((c) => c + 100)}
+              className="border border-border bg-background px-3 py-1.5 text-[11px] font-medium text-foreground hover:border-foreground"
+            >
+              LOAD 100 MORE
+            </button>
+          </div>
+        )}
       </div>
 
       {movements.length > 0 && (

@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Plus, Printer, Trash2 } from "lucide-react";
+import { CheckCircle2, Plus, Printer, Send, Trash2 } from "lucide-react";
 import { apiFetch, formatINR } from "@/lib/api";
 import SearchableInput from "@/components/SearchableInput";
 import { useUiDialog } from "@/components/UiDialogProvider";
@@ -8,6 +8,7 @@ import { useUiDialog } from "@/components/UiDialogProvider";
 export default function ProformaInvoicesTab({ boms = [] }) {
   const { showAlert, showConfirm } = useUiDialog();
   const [pis, setPis] = useState([]);
+  const [customers, setCustomers] = useState([]);
   const [piNumber, setPiNumber] = useState("");
   const [piDate, setPiDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [customerName, setCustomerName] = useState("");
@@ -21,12 +22,14 @@ export default function ProformaInvoicesTab({ boms = [] }) {
   const [saving, setSaving] = useState(false);
 
   async function loadPIs() {
-    const [listRes, nextRes] = await Promise.all([
+    const [listRes, nextRes, custRes] = await Promise.all([
       apiFetch("/api/proforma"),
       apiFetch("/api/proforma/next-number"),
+      apiFetch("/api/tally/customers").catch(() => ({ customers: [] })),
     ]);
     setPis(listRes.proforma_invoices || []);
     setPiNumber(nextRes.pi_number || "");
+    setCustomers(custRes.customers || []);
   }
 
   useEffect(() => {
@@ -96,6 +99,16 @@ export default function ProformaInvoicesTab({ boms = [] }) {
     }
   }
 
+  async function handlePushToTally(id) {
+    try {
+      const res = await apiFetch(`/api/proforma/${id}/push-to-tally`, { method: "POST" });
+      await showAlert(res.message, "Tally Prime");
+      loadPIs();
+    } catch (err) {
+      await showAlert(err.message, "Tally Error");
+    }
+  }
+
   async function handleDelete(id) {
     if (!(await showConfirm("Delete this Proforma Invoice?", "Delete Proforma Invoice"))) return;
     await apiFetch(`/api/proforma/${id}`, { method: "DELETE" });
@@ -121,7 +134,18 @@ export default function ProformaInvoicesTab({ boms = [] }) {
             </div>
             <div>
               <label className="block font-mono text-[10px] uppercase tracking-wider text-muted">Customer / Party</label>
-              <input value={customerName} onChange={(e) => setCustomerName(e.target.value)} required placeholder="Client name..." className="mt-1 w-full border border-border bg-background px-3 py-2 text-sm focus:border-foreground focus:outline-none" />
+              <SearchableInput
+                value={customerName}
+                onChange={(val) => {
+                  setCustomerName(val);
+                  const m = customers.find((c) => c.name.toLowerCase() === String(val).toLowerCase());
+                  if (m?.gst) setCustomerGst(m.gst);
+                }}
+                options={customers.map((c) => ({ value: c.name, label: c.name, meta: c.gst || "" }))}
+                required
+                placeholder="Search or enter client..."
+                className="mt-1 w-full border border-border bg-background px-3 py-2 text-sm focus:border-foreground focus:outline-none"
+              />
             </div>
             <div>
               <label className="block font-mono text-[10px] uppercase tracking-wider text-muted">Customer GSTIN</label>
@@ -247,6 +271,7 @@ export default function ProformaInvoicesTab({ boms = [] }) {
                 <th className="px-3 py-2">Products</th>
                 <th className="px-3 py-2 text-right">Grand Total</th>
                 <th className="px-3 py-2 text-right">Balance Due</th>
+                <th className="px-3 py-2 no-print">Tally</th>
                 <th className="px-3 py-2 no-print"></th>
               </tr>
             </thead>
@@ -261,6 +286,22 @@ export default function ProformaInvoicesTab({ boms = [] }) {
                   </td>
                   <td className="px-3 py-2.5 text-right font-mono text-xs font-semibold">{formatINR(pi.grand_total)}</td>
                   <td className="px-3 py-2.5 text-right font-mono text-xs font-semibold text-accent">{formatINR(pi.balance_due)}</td>
+                  <td className="px-3 py-2.5 no-print">
+                    {pi.tally_synced ? (
+                      <span className="inline-flex items-center gap-1 font-mono text-[11px] text-emerald-700">
+                        <CheckCircle2 className="h-3.5 w-3.5" /> SYNCED
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => handlePushToTally(pi.id)}
+                        title={pi.tally_error || "Push Sales Voucher to Tally"}
+                        className="inline-flex items-center gap-1 border border-accent/40 bg-accent/10 px-2 py-1 font-mono text-[10px] uppercase text-accent hover:bg-accent hover:text-surface"
+                      >
+                        <Send className="h-3 w-3" /> PUSH
+                      </button>
+                    )}
+                  </td>
                   <td className="px-3 py-2.5 text-right no-print">
                     <button onClick={() => handleDelete(pi.id)} className="text-muted hover:text-accent">
                       <Trash2 className="h-4 w-4" />
@@ -270,7 +311,7 @@ export default function ProformaInvoicesTab({ boms = [] }) {
               ))}
               {!pis.length && (
                 <tr>
-                  <td colSpan={7} className="py-8 text-center font-mono text-xs text-muted">No Proforma Invoices yet.</td>
+                  <td colSpan={8} className="py-8 text-center font-mono text-xs text-muted">No Proforma Invoices yet.</td>
                 </tr>
               )}
             </tbody>

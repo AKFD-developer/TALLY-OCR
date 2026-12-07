@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import {
   Boxes,
+  Building2,
   Calculator,
   FileText,
   LayoutDashboard,
@@ -18,6 +19,7 @@ import ProformaInvoicesTab from "@/components/ProformaInvoicesTab";
 import StockTab from "@/components/StockTab";
 import BomCostingTab from "@/components/BomCostingTab";
 import OcrInvoicesTab from "@/components/OcrInvoicesTab";
+import VendorsTab from "@/components/VendorsTab";
 
 const NAV_ITEMS = [
   { id: "dashboard", label: "Overview", icon: LayoutDashboard },
@@ -26,6 +28,7 @@ const NAV_ITEMS = [
   { id: "stock", label: "Stock", icon: Boxes },
   { id: "bom", label: "BOM & Costing", icon: Calculator },
   { id: "ocr", label: "OCR Invoice -> Tally", icon: ScanLine },
+  { id: "vendors", label: "Vendors", icon: Building2 },
 ];
 
 export default function HomePage() {
@@ -46,6 +49,7 @@ export default function HomePage() {
   const [piCount, setPiCount] = useState(0);
   const [invCount, setInvCount] = useState(0);
   const [syncingAll, setSyncingAll] = useState(false);
+  const [overviewReady, setOverviewReady] = useState(false);
 
   async function refreshAll() {
     try {
@@ -68,6 +72,8 @@ export default function HomePage() {
       setInvCount((invRes.invoices || []).length);
     } catch {
       // handled per call
+    } finally {
+      setOverviewReady(true);
     }
   }
 
@@ -165,7 +171,7 @@ export default function HomePage() {
 
       {/* Main Workspace */}
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">
-        {activeTab === "dashboard" && (
+        <div className={activeTab === "dashboard" ? "" : "hidden"}>
           <div className="space-y-6">
             {/* Focus Banner */}
             <div className="border border-border bg-surface p-5">
@@ -260,13 +266,38 @@ export default function HomePage() {
               </div>
             </div>
           </div>
-        )}
+        </div>
 
-        {activeTab === "po" && <PurchaseOrdersTab stockItems={stockItems} />}
-        {activeTab === "pi" && <ProformaInvoicesTab boms={boms} />}
-        {activeTab === "stock" && <StockTab onStockChanged={refreshAll} />}
-        {activeTab === "bom" && <BomCostingTab boms={boms} stockItems={stockItems} onRefresh={refreshAll} />}
-        {activeTab === "ocr" && <OcrInvoicesTab onChanged={refreshAll} />}
+        {(overviewReady || activeTab === "po") && (
+          <div className={activeTab === "po" ? "" : "hidden"}>
+            <PurchaseOrdersTab stockItems={stockItems} />
+          </div>
+        )}
+        {(overviewReady || activeTab === "pi") && (
+          <div className={activeTab === "pi" ? "" : "hidden"}>
+            <ProformaInvoicesTab boms={boms} />
+          </div>
+        )}
+        {(overviewReady || activeTab === "stock") && (
+          <div className={activeTab === "stock" ? "" : "hidden"}>
+            <StockTab onStockChanged={refreshAll} />
+          </div>
+        )}
+        {(overviewReady || activeTab === "bom") && (
+          <div className={activeTab === "bom" ? "" : "hidden"}>
+            <BomCostingTab boms={boms} stockItems={stockItems} onRefresh={refreshAll} />
+          </div>
+        )}
+        {(overviewReady || activeTab === "ocr") && (
+          <div className={activeTab === "ocr" ? "" : "hidden"}>
+            <OcrInvoicesTab onChanged={refreshAll} />
+          </div>
+        )}
+        {(overviewReady || activeTab === "vendors") && (
+          <div className={activeTab === "vendors" ? "" : "hidden"}>
+            <VendorsTab onVendorsChanged={refreshAll} />
+          </div>
+        )}
       </main>
 
       <TallySettingsModal

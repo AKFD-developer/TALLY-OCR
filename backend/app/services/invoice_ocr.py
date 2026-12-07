@@ -5,7 +5,7 @@ import mimetypes
 import re
 import urllib.request
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 from app.services.tally_service import get_runtime_tally_config
 
@@ -109,6 +109,92 @@ def parse_pdf_text_deterministically(file_path: str) -> Dict:
         "items": items,
         "ocr_source": "deterministic_pdf",
     }
+
+
+def auto_crop_document_image(file_path: str) -> Optional[str]:
+    """
+    Auto-crops camera photos of bills/documents using Pillow:
+    1. Applies EXIF orientation.
+    2. Compares against border background brightness + edge contrast to locate the document bounding box.
+    3. Saves a cropped copy next to the original file and returns its path (or None if no crop needed).
+    """
+    ext = Path(file_path).suffix.lower()
+    if ext not in {".png", ".jpg", ".jpeg", ".webp"}:
+        return None
+    try:
+        from PIL import Image, ImageFilter, ImageOps
+    except Exception:
+        return None
+
+    try:
+        with Image.open(file_path) as raw_img:
+            img = ImageOps.exif_transpose(raw_img).convert("RGB")
+            w, h = img.size
+            if w < 100 or h < 100:
+                return None
+
+            # Downscale for fast bounding-box detection
+            scale = min(1.0, 480.0 / max(w, h))
+            sw, sh = max(1, int(w * scale)), max(1, int(h * scale))
+            small = img.resize((sw, sh), Image.Resampling.BILINEAR)
+            gray = small.convert("L").filter(ImageFilter.GaussianBlur(radius=2))
+            edges = gray.filter(ImageFilter.FIND_EDGES)
+            g_px = gray.load()
+            e_px = edges.load()
+
+            # Sample border pixels to estimate background brightness
+            border_vals = []
+            for x in range(sw):
+                border_vals.append(g_px[x, 0])
+                border_vals.append(g_px[x, sh - 1])
+            for y in range(sh):
+                border_vals.append(g_px[0, y])
+                border_vals.append(g_px[sw - 1, y])
+            border_vals.sort()
+            bg_med = border_vals[len(border_vals) // 2]
+
+            # A pixel belongs to the document if it differs significantly from background or has strong text/edge contrast
+            row_counts = [0] * sh
+            col_counts = [0] * sw
+            for y in range(2, sh - 2):
+                for x in range(2, sw - 2):
+                    diff = abs(g_px[x, y] - bg_med)
+                    if diff > 28 or e_px[x, y] > 26:
+                        row_counts[y] += 1
+                        col_counts[x] += 1
+
+            min_row_hits = max(6, int(sw * 0.08))
+            min_col_hits = max(6, int(sh * 0.08))
+            ys = [y for y, c in enumerate(row_counts) if c >= min_row_hits]
+            xs = [x for x, c in enumerate(col_counts) if c >= min_col_hits]
+            if not xs or not ys:
+                return None
+
+            x0, x1 = xs[0], xs[-1]
+            y0, y1 = ys[0], ys[-1]
+            area_ratio = ((x1 - x0) * (y1 - y0)) / float(sw * sh)
+            if area_ratio < 0.12 or area_ratio > 0.94:
+                return None
+
+            # Map back to original coordinates with 2% padding
+            pad_x = int(w * 0.02)
+            pad_y = int(h * 0.02)
+            ox0 = max(0, int(x0 / scale) - pad_x)
+            oy0 = max(0, int(y0 / scale) - pad_y)
+            ox1 = min(w, int(x1 / scale) + pad_x)
+            oy1 = min(h, int(y1 / scale) + pad_y)
+
+            if (ox1 - ox0) < 80 or (oy1 - oy0) < 80:
+                return None
+
+            cropped = img.crop((ox0, oy0, ox1, oy1))
+            src = Path(file_path)
+            out_path = src.with_name(f"cropped_{src.stem}.jpg")
+            cropped.save(out_path, format="JPEG", quality=92)
+            return str(out_path)
+    except Exception as e:
+        logger.warning(f"Auto-crop skipped ({file_path}): {e}")
+        return None
 
 
 def scan_invoice_file(file_path: str) -> Dict:

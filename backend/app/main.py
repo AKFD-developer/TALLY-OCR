@@ -6,7 +6,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 from app.config import settings
 from app.database import Base, engine
-from app.routers import boms, invoices, proforma, purchase_orders, stock, tally
+from app.routers import boms, invoices, proforma, purchase_orders, stock, tally, vendors
 
 Base.metadata.create_all(bind=engine)
 
@@ -16,7 +16,19 @@ def _ensure_sqlite_columns():
     if not settings.DATABASE_URL.startswith("sqlite"):
         return
     table_migrations = {
+        "tally_config": [
+            ("sales_ledger", "VARCHAR(255) NOT NULL DEFAULT 'Sales'"),
+            ("company_state_code", "VARCHAR(10) NOT NULL DEFAULT '08'"),
+            ("cgst_ledger", "VARCHAR(255) NOT NULL DEFAULT 'CGST'"),
+            ("sgst_ledger", "VARCHAR(255) NOT NULL DEFAULT 'SGST'"),
+            ("igst_ledger", "VARCHAR(255) NOT NULL DEFAULT 'IGST'"),
+            ("freight_ledger", "VARCHAR(255) NOT NULL DEFAULT 'Freight Charges'"),
+            ("packing_ledger", "VARCHAR(255) NOT NULL DEFAULT 'Packing Charges'"),
+            ("other_ledger", "VARCHAR(255) NOT NULL DEFAULT 'Other Charges'"),
+            ("round_off_ledger", "VARCHAR(255) NOT NULL DEFAULT 'Round Off'"),
+        ],
         "purchase_orders": [
+            ("voucher_type", "VARCHAR(100) NOT NULL DEFAULT 'Purchase Order (PART)'"),
             ("gst_type", "VARCHAR(20) NOT NULL DEFAULT 'CGST_SGST'"),
             ("cgst_amount", "FLOAT NOT NULL DEFAULT 0.0"),
             ("sgst_amount", "FLOAT NOT NULL DEFAULT 0.0"),
@@ -26,6 +38,11 @@ def _ensure_sqlite_columns():
             ("other_charges", "FLOAT NOT NULL DEFAULT 0.0"),
             ("other_charges_label", "VARCHAR(100) DEFAULT ''"),
             ("round_off", "FLOAT NOT NULL DEFAULT 0.0"),
+        ],
+        "proforma_invoices": [
+            ("tally_synced", "BOOLEAN NOT NULL DEFAULT 0"),
+            ("tally_voucher_number", "VARCHAR(100)"),
+            ("tally_error", "TEXT"),
         ],
         "scanned_invoices": [
             ("gst_type", "VARCHAR(20) NOT NULL DEFAULT 'CGST_SGST'"),
@@ -75,6 +92,7 @@ app.include_router(proforma.router)
 app.include_router(stock.router)
 app.include_router(boms.router)
 app.include_router(invoices.router)
+app.include_router(vendors.router)
 
 
 @app.get("/api/health")

@@ -10,8 +10,12 @@ export default function PurchaseOrdersTab({ stockItems }) {
   const [pos, setPos] = useState([]);
   const [tallyPos, setTallyPos] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
+  const [poVoucherTypes, setPoVoucherTypes] = useState(["Purchase Order (PART)", "Purchase Order (JOB WORK)"]);
+  const [voucherType, setVoucherType] = useState("Purchase Order (PART)");
+  const [companyStateCode, setCompanyStateCode] = useState("08");
   const [viewMode, setViewMode] = useState("local");
   const [loading, setLoading] = useState(false);
+  const [tallyVisibleCount, setTallyVisibleCount] = useState(50);
   const [creating, setCreating] = useState(false);
 
   const [poNumber, setPoNumber] = useState("");
@@ -33,14 +37,23 @@ export default function PurchaseOrdersTab({ stockItems }) {
   async function loadData() {
     setLoading(true);
     try {
-      const [poRes, nextRes, supRes] = await Promise.all([
+      const [poRes, nextRes, supRes, tallyPoRes, vtRes, cfgRes] = await Promise.all([
         apiFetch("/api/purchase-orders"),
         apiFetch("/api/purchase-orders/next-number"),
         apiFetch("/api/tally/suppliers").catch(() => ({ suppliers: [] })),
+        apiFetch("/api/purchase-orders/tally").catch(() => ({ purchase_orders: [] })),
+        apiFetch("/api/tally/po-voucher-types").catch(() => ({ voucher_types: [] })),
+        apiFetch("/api/tally/settings").catch(() => ({ company_state_code: "08" })),
       ]);
       setPos(poRes.purchase_orders || []);
       setPoNumber(nextRes.po_number || "");
       setSuppliers(supRes.suppliers || []);
+      setTallyPos(tallyPoRes.purchase_orders || []);
+      if (vtRes.voucher_types?.length) {
+        setPoVoucherTypes(vtRes.voucher_types);
+        if (!vtRes.voucher_types.includes(voucherType)) setVoucherType(vtRes.voucher_types[0]);
+      }
+      if (cfgRes.company_state_code) setCompanyStateCode(cfgRes.company_state_code);
     } finally {
       setLoading(false);
     }
@@ -80,7 +93,12 @@ export default function PurchaseOrdersTab({ stockItems }) {
   function handleSupplierPick(name) {
     setSupplierName(name);
     const match = suppliers.find((s) => s.name.toLowerCase() === name.toLowerCase());
-    if (match?.gst) setSupplierGst(match.gst);
+    if (match?.gst) {
+      setSupplierGst(match.gst);
+      if (match.gst.length >= 2 && companyStateCode) {
+        setGstType(match.gst.slice(0, 2) === companyStateCode ? "CGST_SGST" : "IGST");
+      }
+    }
   }
 
   const subtotal = items.reduce((acc, it) => acc + Number(it.quantity || 0) * Number(it.rate || 0), 0);
@@ -121,6 +139,7 @@ export default function PurchaseOrdersTab({ stockItems }) {
           other_charges: Number(otherCharges || 0),
           other_charges_label: otherChargesLabel,
           round_off: Number(roundOff || 0),
+          voucher_type: voucherType,
           remarks,
           push_to_tally: pushToTally,
           items: validItems.map((i) => ({
@@ -346,10 +365,20 @@ export default function PurchaseOrdersTab({ stockItems }) {
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-4 border-t border-border pt-4">
-            <label className="inline-flex items-center gap-2 font-mono text-xs text-foreground">
-              <input type="checkbox" checked={pushToTally} onChange={(e) => setPushToTally(e.target.checked)} className="h-4 w-4 accent-foreground" />
-              Push Purchase Order directly to Tally Prime
-            </label>
+            <div className="flex flex-wrap items-center gap-4">
+              <label className="inline-flex items-center gap-2 font-mono text-xs text-foreground">
+                <input type="checkbox" checked={pushToTally} onChange={(e) => setPushToTally(e.target.checked)} className="h-4 w-4 accent-foreground" />
+                Push Purchase Order directly to Tally Prime
+              </label>
+              <div className="flex items-center gap-2 font-mono text-xs">
+                <span className="text-muted">VOUCHER TYPE:</span>
+                <select value={voucherType} onChange={(e) => setVoucherType(e.target.value)} className="border border-border bg-background px-2 py-1 text-xs">
+                  {poVoucherTypes.map((vt) => (
+                    <option key={vt} value={vt}>{vt}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
             <button
               type="submit"
               disabled={creating}
@@ -380,12 +409,27 @@ export default function PurchaseOrdersTab({ stockItems }) {
               Live Tally POs
             </button>
           </div>
-          <button
-            onClick={viewMode === "local" ? loadData : loadTallyPos}
-            className="inline-flex items-center gap-1.5 border border-border bg-background px-3 py-1.5 font-mono text-[11px] text-muted hover:border-foreground hover:text-foreground"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin text-accent" : ""}`} /> REFRESH
-          </button>
+          <div className="flex gap-2">
+            {viewMode === "local" && pos.some((p) => !p.tally_synced) && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await apiFetch("/api/purchase-orders/retry-pending", { method: "POST" });
+                  await showAlert(res.message, "Retry Tally Sync");
+                  loadData();
+                }}
+                className="inline-flex items-center gap-1.5 border border-accent/40 bg-accent/10 px-3 py-1.5 font-mono text-[11px] text-accent hover:bg-accent hover:text-surface"
+              >
+                <Send className="h-3 w-3" /> RETRY PENDING
+              </button>
+            )}
+            <button
+              onClick={viewMode === "local" ? loadData : loadTallyPos}
+              className="inline-flex items-center gap-1.5 border border-border bg-background px-3 py-1.5 font-mono text-[11px] text-muted hover:border-foreground hover:text-foreground"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin text-accent" : ""}`} /> REFRESH
+            </button>
+          </div>
         </div>
 
         <div className="mt-4 overflow-x-auto">
@@ -456,32 +500,50 @@ export default function PurchaseOrdersTab({ stockItems }) {
                   <th className="px-3 py-2">PO #</th>
                   <th className="px-3 py-2">Date</th>
                   <th className="px-3 py-2">Supplier</th>
-                  <th className="px-3 py-2">Items</th>
+                  <th className="px-3 py-2">Items / Received</th>
+                  <th className="px-3 py-2">Status</th>
                   <th className="px-3 py-2 text-right">Total</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
-                {tallyPos.map((po, i) => (
+                {tallyPos.slice(0, tallyVisibleCount).map((po, i) => (
                   <tr key={i} className="hover:bg-background">
                     <td className="px-3 py-2 font-mono text-xs font-semibold">{po.po_number}</td>
                     <td className="px-3 py-2 font-mono text-xs text-muted">{po.po_date}</td>
                     <td className="px-3 py-2">{po.supplier_name}</td>
                     <td className="px-3 py-2 text-xs text-muted">
-                      {po.items?.map((it) => `${it.item_name} (${it.quantity} ${it.unit})`).join(", ")}
+                      {po.items?.map((it) => `${it.item_name} (${it.received_quantity || 0}/${it.quantity} ${it.unit})`).join(", ")}
+                    </td>
+                    <td className="px-3 py-2">
+                      <span className="border border-border bg-background px-2 py-0.5 font-mono text-[10px] uppercase text-foreground">
+                        {po.status || "OPEN"}
+                      </span>
                     </td>
                     <td className="px-3 py-2 text-right font-mono text-xs font-semibold">{formatINR(po.total_amount)}</td>
                   </tr>
                 ))}
                 {!tallyPos.length && (
                   <tr>
-                    <td colSpan={5} className="py-8 text-center font-mono text-xs text-muted">
+                    <td colSpan={6} className="py-8 text-center font-mono text-xs text-muted">
                       <AlertCircle className="mx-auto mb-1.5 h-4 w-4" />
-                      No Purchase Orders fetched from Tally.
+                      {loading ? "Loading Tally Purchase Orders..." : "No Purchase Orders fetched from Tally."}
                     </td>
                   </tr>
                 )}
               </tbody>
             </table>
+          )}
+          {viewMode === "tally" && tallyPos.length > tallyVisibleCount && (
+            <div className="mt-3 flex items-center justify-between border-t border-border pt-3 font-mono text-xs text-muted">
+              <span>Showing {tallyVisibleCount} of {tallyPos.length} Tally POs</span>
+              <button
+                type="button"
+                onClick={() => setTallyVisibleCount((c) => c + 50)}
+                className="border border-border bg-background px-3 py-1.5 text-[11px] font-medium text-foreground hover:border-foreground"
+              >
+                LOAD 50 MORE
+              </button>
+            </div>
           )}
         </div>
       </div>

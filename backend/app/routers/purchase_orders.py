@@ -1,3 +1,4 @@
+import json
 import re
 from datetime import datetime
 from typing import List, Optional
@@ -5,8 +6,9 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.database import get_db
-from app.models import PurchaseOrder, PurchaseOrderItem
+from app.models import PurchaseOrder, PurchaseOrderItem, ScannedInvoice
 from app.services.tally_service import create_tally_purchase_order, fetch_tally_purchase_orders
 
 router = APIRouter(prefix="/api/purchase-orders", tags=["purchase-orders"])
@@ -40,6 +42,7 @@ class POCreate(BaseModel):
     other_charges: float = 0.0
     other_charges_label: Optional[str] = ""
     round_off: float = 0.0
+    voucher_type: Optional[str] = None
     push_to_tally: bool = True
     items: List[POItemIn]
 
@@ -130,6 +133,7 @@ def serialize_po(po: PurchaseOrder) -> dict:
         "gst_amount": po.gst_amount,
         "grand_total": po.grand_total,
         "status": po.status,
+        "voucher_type": po.voucher_type,
         "tally_synced": po.tally_synced,
         "tally_voucher_number": po.tally_voucher_number,
         "tally_error": po.tally_error,
@@ -168,6 +172,7 @@ def _build_tally_po_payload(po: PurchaseOrder) -> dict:
         "other_charges_label": po.other_charges_label,
         "round_off": po.round_off,
         "grand_total": po.grand_total,
+        "voucher_type": po.voucher_type,
         "items": [
             {
                 "item_name": i.item_name,
@@ -188,11 +193,49 @@ def get_next_po_number(db: Session = Depends(get_db)):
 
 
 @router.get("/tally")
-def get_tally_pos(refresh: bool = False):
+def get_tally_pos(refresh: bool = False, db: Session = Depends(get_db)):
     try:
-        return {"purchase_orders": fetch_tally_purchase_orders(force_refresh=refresh)}
+        tally_pos = fetch_tally_purchase_orders(force_refresh=refresh)
     except Exception as e:
         return {"purchase_orders": [], "warning": f"Tally offline: {e}"}
+
+    # Aggregate received quantities from linked ScannedInvoices
+    linked_invoices = db.query(ScannedInvoice).filter(ScannedInvoice.po_number != "").all()
+    received_by_po = {}
+    for inv in linked_invoices:
+        pno = (inv.po_number or "").strip()
+        if not pno:
+            continue
+        bucket = received_by_po.setdefault(pno, {})
+        try:
+            inv_items = json.loads(inv.items_json or "[]")
+        except Exception:
+            inv_items = []
+        for ii in inv_items:
+            iname = (ii.get("item_name") or "").strip().lower()
+            if iname:
+                bucket[iname] = bucket.get(iname, 0.0) + float(ii.get("quantity") or 0)
+
+    enriched = []
+    for po in tally_pos:
+        pno = (po.get("po_number") or "").strip()
+        rec_map = received_by_po.get(pno, {})
+        items_with_rec = []
+        any_rec = False
+        all_rec = True if po.get("items") else False
+        for it in po.get("items") or []:
+            iname_low = (it.get("item_name") or "").strip().lower()
+            rec_qty = round(rec_map.get(iname_low, 0.0), 4)
+            ord_qty = float(it.get("quantity") or 0)
+            if rec_qty > 0:
+                any_rec = True
+            if rec_qty < ord_qty:
+                all_rec = False
+            items_with_rec.append({**it, "received_quantity": rec_qty})
+        status = "RECEIVED" if all_rec else ("PARTIAL" if any_rec else "OPEN")
+        enriched.append({**po, "items": items_with_rec, "status": status})
+
+    return {"purchase_orders": enriched}
 
 
 @router.get("")
@@ -291,6 +334,7 @@ def create_purchase_order(payload: POCreate, db: Session = Depends(get_db)):
         gst_amount=gst_total,
         grand_total=grand_total,
         status="OPEN",
+        voucher_type=(payload.voucher_type or "").strip() or settings.TALLY_PO_VOUCHER_TYPE,
         items=po_items,
     )
     db.add(po)
@@ -305,6 +349,24 @@ def create_purchase_order(payload: POCreate, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(po)
     return serialize_po(po)
+
+
+@router.post("/retry-pending")
+def retry_pending_pos(db: Session = Depends(get_db)):
+    pending = db.query(PurchaseOrder).filter(PurchaseOrder.tally_synced == False).all()  # noqa: E712
+    synced = 0
+    failed = 0
+    for po in pending:
+        res = create_tally_purchase_order(_build_tally_po_payload(po))
+        po.tally_synced = bool(res.get("success"))
+        po.tally_voucher_number = res.get("tally_voucher_number")
+        po.tally_error = None if po.tally_synced else res.get("message")
+        if po.tally_synced:
+            synced += 1
+        else:
+            failed += 1
+    db.commit()
+    return {"synced": synced, "failed": failed, "message": f"Retried {len(pending)} pending POs: {synced} synced, {failed} failed."}
 
 
 @router.post("/{po_id}/push-to-tally")
