@@ -297,7 +297,7 @@ export default function HomePage() {
         )}
         {(overviewReady || activeTab === "ocr") && (
           <div className={activeTab === "ocr" ? "" : "hidden"}>
-            <OcrInvoicesTab onChanged={refreshAll} />
+            <OcrInvoicesTab stockItems={stockItems} onChanged={refreshAll} />
           </div>
         )}
         {(overviewReady || activeTab === "vendors") && (
