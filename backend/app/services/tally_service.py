@@ -536,14 +536,14 @@ def fetch_tally_purchase_orders(limit: int = 500, force_refresh: bool = False) -
             <FILTERS>POFilter</FILTERS>
             <FETCH>VoucherNumber, Date, PartyLedgerName, Reference, Narration, AllInventoryEntries.*</FETCH>
           </COLLECTION>
-          <SYSTEM TYPE="Formulae" NAME="POFilter">$VoucherTypeName = "Purchase Order"</SYSTEM>
+          <SYSTEM TYPE="Formulae" NAME="POFilter">$VoucherTypeName Contains "Purchase Order"</SYSTEM>
         </TDLMESSAGE>
       </TDL>
     </DESC>
   </BODY>
 </ENVELOPE>"""
     raw_xml = send_tally_request(xml_req, timeout=25)
-    vouchers = re.findall(r"<VOUCHER\b[^>]*>(.*?)</VOUCHER>", raw_xml, re.DOTALL)
+    vouchers = re.findall(r"<VOUCHER\s[^>]*>(.*?)</VOUCHER>", raw_xml, re.DOTALL)
     pos = []
     for v in vouchers[:limit]:
         v_num_m = re.search(r"<VOUCHERNUMBER[^>]*>([^<]+)</VOUCHERNUMBER>", v)

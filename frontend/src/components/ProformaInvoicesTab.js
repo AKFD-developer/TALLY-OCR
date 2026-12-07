@@ -169,7 +169,7 @@ export default function ProformaInvoicesTab({ boms = [] }) {
                     <td className="p-2">
                       <input type="number" step="any" value={it.rate} onChange={(e) => updateItem(idx, "rate", e.target.value)} className="w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm" />
                     </td>
-                    <td className="p-2 text-right font-medium">{formatINR(Number(it.quantity || 0) * Number(i.rate || 0))}</td>
+                    <td className="p-2 text-right font-medium">{formatINR(Number(it.quantity || 0) * Number(it.rate || 0))}</td>
                     <td className="p-2 text-center">
                       {items.length > 1 && (
                         <button type="button" onClick={() => setItems(items.filter((_, i) => i !== idx))} className="text-rose-500">
