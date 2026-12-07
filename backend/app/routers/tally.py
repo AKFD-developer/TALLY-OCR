@@ -1,0 +1,199 @@
+from datetime import datetime
+from typing import Optional
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+
+from app.database import get_db
+from app.models import ProductBom, ProductBomComponent, StockItem, StockMovement, TallyConfig
+from app.services.tally_service import (
+    fetch_tally_boms,
+    fetch_tally_ledgers,
+    fetch_tally_stock_items,
+    fetch_tally_suppliers,
+    get_runtime_tally_config,
+    get_tally_status,
+)
+
+router = APIRouter(prefix="/api/tally", tags=["tally"])
+
+
+class TallySettingsUpdate(BaseModel):
+    tally_url: str
+    tally_company: str
+    purchase_ledger: str = "Purchase Ledger"
+    gemini_api_key: Optional[str] = None
+
+
+class TestConnectionRequest(BaseModel):
+    tally_url: str
+    tally_company: Optional[str] = None
+
+
+@router.get("/status")
+def check_status():
+    return get_tally_status()
+
+
+@router.get("/settings")
+def get_settings(db: Session = Depends(get_db)):
+    url, company, ledger, gemini_key = get_runtime_tally_config(db=db)
+    return {
+        "tally_url": url,
+        "tally_company": company,
+        "purchase_ledger": ledger,
+        "has_gemini_key": bool(gemini_key),
+        "gemini_api_key_masked": f"...{gemini_key[-6:]}" if len(gemini_key) > 6 else ("Set" if gemini_key else ""),
+    }
+
+
+@router.put("/settings")
+def update_settings(payload: TallySettingsUpdate, db: Session = Depends(get_db)):
+    cfg = db.query(TallyConfig).filter(TallyConfig.id == 1).first()
+    if not cfg:
+        cfg = TallyConfig(id=1)
+        db.add(cfg)
+    cfg.tally_url = payload.tally_url.strip().rstrip("/")
+    cfg.tally_company = payload.tally_company.strip()
+    cfg.purchase_ledger = (payload.purchase_ledger or "Purchase Ledger").strip()
+    if payload.gemini_api_key is not None and payload.gemini_api_key.strip() != "":
+        cfg.gemini_api_key = payload.gemini_api_key.strip()
+    cfg.updated_at = datetime.utcnow()
+    db.commit()
+    return {"message": "Tally settings saved", "status": get_tally_status()}
+
+
+@router.post("/test-connection")
+def test_connection(payload: TestConnectionRequest):
+    return get_tally_status(custom_url=payload.tally_url, custom_company=payload.tally_company)
+
+
+@router.post("/sync-stock")
+def sync_stock(db: Session = Depends(get_db)):
+    try:
+        items = fetch_tally_stock_items(limit=25000)
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Failed to fetch stock from Tally: {e}")
+
+    created_count = 0
+    updated_count = 0
+    for it in items:
+        name = (it.get("name") or "").strip()
+        if not name:
+            continue
+        existing = db.query(StockItem).filter(StockItem.name == name).first()
+        qty = float(it.get("stock_quantity") or 0.0)
+        rate = float(it.get("rate") or 0.0)
+        unit = str(it.get("unit") or "pcs")
+        parent = str(it.get("parent_group") or "STORE")
+        cat = str(it.get("category") or parent or "Material")
+
+        if existing:
+            existing.stock_quantity = qty
+            existing.unit = unit
+            existing.category = cat
+            existing.tally_parent = parent
+            if rate > 0:
+                existing.valuation_rate = rate
+                existing.rate_source = "Tally Closing Rate"
+            updated_count += 1
+        else:
+            db.add(
+                StockItem(
+                    name=name,
+                    stock_quantity=qty,
+                    unit=unit,
+                    category=cat,
+                    tally_parent=parent,
+                    valuation_rate=rate,
+                    rate_source="Tally Closing Rate" if rate > 0 else "Tally Sync",
+                )
+            )
+            created_count += 1
+
+    db.add(
+        StockMovement(
+            item_name="ALL_ITEMS",
+            movement_type="TALLY_SYNC",
+            quantity=float(created_count + updated_count),
+            unit="items",
+            rate=0.0,
+            reference_type="TALLY",
+            reference_no="SYNC",
+            notes=f"Synced {created_count} new, {updated_count} updated items from Tally.",
+        )
+    )
+    db.commit()
+    return {
+        "success": True,
+        "total_fetched": len(items),
+        "created": created_count,
+        "updated": updated_count,
+        "message": f"Synced {len(items)} stock items from Tally ({created_count} new, {updated_count} updated).",
+    }
+
+
+@router.post("/sync-boms")
+def sync_boms(db: Session = Depends(get_db)):
+    try:
+        boms = fetch_tally_boms(limit=10000)
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Failed to fetch BOMs from Tally: {e}")
+
+    synced = 0
+    for b in boms:
+        prod_name = b["product_name"]
+        existing = db.query(ProductBom).filter(ProductBom.product_name == prod_name).first()
+        if not existing:
+            existing = ProductBom(
+                product_name=prod_name,
+                bom_name=b["bom_name"],
+                base_quantity=b["base_quantity"],
+                base_unit=b["base_unit"],
+                parent_group=b["parent_group"],
+                source="TALLY",
+            )
+            db.add(existing)
+            db.flush()
+        else:
+            existing.bom_name = b["bom_name"]
+            existing.base_quantity = b["base_quantity"]
+            existing.base_unit = b["base_unit"]
+            existing.parent_group = b["parent_group"]
+            existing.source = "TALLY"
+            existing.components.clear()
+            db.flush()
+
+        for c in b["components"]:
+            existing.components.append(
+                ProductBomComponent(
+                    item_name=c["item_name"],
+                    quantity=float(c["quantity"] or 1.0),
+                    unit=c["unit"] or "pcs",
+                    godown=c.get("godown") or "Store",
+                )
+            )
+        synced += 1
+
+    db.commit()
+    return {"success": True, "synced": synced, "message": f"Synced {synced} product BOMs from Tally."}
+
+
+@router.get("/suppliers")
+def list_suppliers(query: str = "", refresh: bool = False):
+    try:
+        rows = fetch_tally_suppliers(refresh=refresh)
+    except Exception as e:
+        return {"suppliers": [], "warning": f"Tally offline: {e}"}
+    q = query.strip().lower()
+    if q:
+        rows = [r for r in rows if q in r["name"].lower() or q in (r.get("gst") or "").lower()]
+    return {"suppliers": rows[:100]}
+
+
+@router.get("/ledgers")
+def list_ledgers():
+    try:
+        return {"ledgers": fetch_tally_ledgers()}
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Tally offline: {e}")

@@ -1,0 +1,319 @@
+"use client";
+import { useState } from "react";
+import { Factory, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { apiFetch, formatINR } from "@/lib/api";
+
+export default function BomCostingTab({ boms, stockItems, onRefresh }) {
+  const [syncing, setSyncing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [selectedBom, setSelectedBom] = useState(null);
+  const [produceQty, setProduceQty] = useState(1);
+
+  const [productName, setProductName] = useState("");
+  const [baseQty, setBaseQty] = useState(1);
+  const [baseUnit, setBaseUnit] = useState("pcs");
+  const [labourCost, setLabourCost] = useState(0);
+  const [packingCost, setPackingCost] = useState(0);
+  const [otherCost, setOtherCost] = useState(0);
+  const [overheadPct, setOverheadPct] = useState(10);
+  const [marginPct, setMarginPct] = useState(20);
+  const [components, setComponents] = useState([{ item_name: "", quantity: 1, unit: "pcs", wastage_percent: 0 }]);
+
+  function updateComp(idx, field, val) {
+    const next = [...components];
+    next[idx] = { ...next[idx], [field]: val };
+    if (field === "item_name") {
+      const m = stockItems.find((s) => s.name.toLowerCase() === String(val).toLowerCase());
+      if (m) next[idx].unit = m.unit || "pcs";
+    }
+    setComponents(next);
+  }
+
+  function loadIntoEditor(bom) {
+    setProductName(bom.product_name);
+    setBaseQty(bom.base_quantity);
+    setBaseUnit(bom.base_unit);
+    setLabourCost(bom.labour_cost);
+    setPackingCost(bom.packing_cost);
+    setOtherCost(bom.other_cost);
+    setOverheadPct(bom.overhead_percent);
+    setMarginPct(bom.target_margin_percent);
+    setComponents(
+      bom.materials.length
+        ? bom.materials.map((m) => ({
+            item_name: m.item_name,
+            quantity: m.quantity,
+            unit: m.unit,
+            wastage_percent: m.wastage_percent || 0,
+          }))
+        : [{ item_name: "", quantity: 1, unit: "pcs", wastage_percent: 0 }]
+    );
+  }
+
+  async function handleSyncBoms() {
+    setSyncing(true);
+    try {
+      const res = await apiFetch("/api/tally/sync-boms", { method: "POST" });
+      alert(res.message);
+      await onRefresh();
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      setSyncing(false);
+    }
+  }
+
+  async function handleSaveBom(e) {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      const saved = await apiFetch("/api/boms", {
+        method: "POST",
+        body: JSON.stringify({
+          product_name: productName,
+          base_quantity: Number(baseQty || 1),
+          base_unit: baseUnit,
+          labour_cost: Number(labourCost || 0),
+          packing_cost: Number(packingCost || 0),
+          other_cost: Number(otherCost || 0),
+          overhead_percent: Number(overheadPct || 0),
+          target_margin_percent: Number(marginPct || 0),
+          components: components
+            .filter((c) => c.item_name.trim())
+            .map((c) => ({
+              item_name: c.item_name,
+              quantity: Number(c.quantity || 0),
+              unit: c.unit || "pcs",
+              wastage_percent: Number(c.wastage_percent || 0),
+            })),
+        }),
+      });
+      setSelectedBom(saved);
+      await onRefresh();
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleProduce(bom) {
+    const qty = Number(produceQty || 1);
+    if (qty <= 0) return;
+    try {
+      const res = await apiFetch(`/api/boms/${bom.bom_id}/produce`, {
+        method: "POST",
+        body: JSON.stringify({ quantity: qty, push_to_tally: true }),
+      });
+      alert(
+        `Produced ${qty} ${bom.base_unit} of ${bom.product_name}.\nTotal Batch Cost: ${formatINR(res.total_batch_cost)}\nTally: ${res.tally_result?.message || "Local only"}`
+      );
+      await onRefresh();
+    } catch (err) {
+      alert(err.message);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* BOM & Costing Editor */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-base font-bold text-slate-900">Product BOM, Material Used & Total Product Costing</h3>
+            <p className="text-xs text-slate-500">Define materials used per product; material rates auto-pull from Tally & OCR Invoices.</p>
+          </div>
+          <button
+            onClick={handleSyncBoms}
+            disabled={syncing}
+            className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+          >
+            <RefreshCw className={`h-4 w-4 ${syncing ? "animate-spin" : ""}`} />
+            {syncing ? "Syncing BOMs..." : "Sync BOMs from Tally"}
+          </button>
+        </div>
+
+        <form onSubmit={handleSaveBom} className="mt-4 space-y-4 border-t pt-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-semibold text-slate-600">Product Name</label>
+              <input value={productName} onChange={(e) => setProductName(e.target.value)} required placeholder="e.g. Teak Dining Chair" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600">Base Qty</label>
+              <input type="number" step="any" value={baseQty} onChange={(e) => setBaseQty(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600">Unit</label>
+              <input value={baseUnit} onChange={(e) => setBaseUnit(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+            </div>
+          </div>
+
+          <div className="overflow-x-auto rounded-xl border border-slate-200">
+            <table className="w-full text-left text-sm">
+              <thead className="bg-slate-50 text-xs uppercase text-slate-600">
+                <tr>
+                  <th className="px-3 py-2">Raw Material / Component</th>
+                  <th className="px-3 py-2 w-24">Qty</th>
+                  <th className="px-3 py-2 w-24">Unit</th>
+                  <th className="px-3 py-2 w-28">Wastage %</th>
+                  <th className="px-3 py-2 w-10"></th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {components.map((c, idx) => (
+                  <tr key={idx}>
+                    <td className="p-2">
+                      <input
+                        list="bom-stock-list"
+                        value={c.item_name}
+                        onChange={(e) => updateComp(idx, "item_name", e.target.value)}
+                        placeholder="Select raw material..."
+                        className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-sm"
+                      />
+                    </td>
+                    <td className="p-2">
+                      <input type="number" step="any" value={c.quantity} onChange={(e) => updateComp(idx, "quantity", e.target.value)} className="w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm" />
+                    </td>
+                    <td className="p-2">
+                      <input value={c.unit} onChange={(e) => updateComp(idx, "unit", e.target.value)} className="w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm" />
+                    </td>
+                    <td className="p-2">
+                      <input type="number" step="any" value={c.wastage_percent} onChange={(e) => updateComp(idx, "wastage_percent", e.target.value)} className="w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm" />
+                    </td>
+                    <td className="p-2 text-center">
+                      {components.length > 1 && (
+                        <button type="button" onClick={() => setComponents(components.filter((_, i) => i !== idx))} className="text-rose-500">
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <datalist id="bom-stock-list">
+              {stockItems.map((s) => (
+                <option key={s.id} value={s.name} />
+              ))}
+            </datalist>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+            <div>
+              <label className="block text-xs font-semibold text-slate-600">Labour Cost (₹)</label>
+              <input type="number" step="any" value={labourCost} onChange={(e) => setLabourCost(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm" />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600">Packing Cost (₹)</label>
+              <input type="number" step="any" value={packingCost} onChange={(e) => setPackingCost(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm" />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600">Other Cost (₹)</label>
+              <input type="number" step="any" value={otherCost} onChange={(e) => setOtherCost(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm" />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600">Overhead %</label>
+              <input type="number" step="any" value={overheadPct} onChange={(e) => setOverheadPct(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm" />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600">Target Margin %</label>
+              <input type="number" step="any" value={marginPct} onChange={(e) => setMarginPct(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm" />
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between">
+            <button
+              type="button"
+              onClick={() => setComponents([...components, { item_name: "", quantity: 1, unit: "pcs", wastage_percent: 0 }])}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <Plus className="h-4 w-4" /> Add Material
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+            >
+              {saving ? "Saving..." : "Save BOM & Calculate Cost"}
+            </button>
+          </div>
+        </form>
+      </div>
+
+      {/* Product Costing Cards */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        {boms.map((b) => (
+          <div key={b.bom_id} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h4 className="text-base font-bold text-slate-900">{b.product_name}</h4>
+                <span className="text-xs text-slate-500">Base: {b.base_quantity} {b.base_unit} • Source: {b.source}</span>
+              </div>
+              <button
+                onClick={() => loadIntoEditor(b)}
+                className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-200"
+              >
+                Edit
+              </button>
+            </div>
+
+            <div className="mt-3 overflow-x-auto rounded-lg border border-slate-100">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 text-slate-600">
+                  <tr>
+                    <th className="px-2.5 py-1.5">Material</th>
+                    <th className="px-2.5 py-1.5 text-right">Eff. Qty</th>
+                    <th className="px-2.5 py-1.5 text-right">Rate</th>
+                    <th className="px-2.5 py-1.5 text-right">Cost</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {b.materials.map((m) => (
+                    <tr key={m.id}>
+                      <td className="px-2.5 py-1.5 font-medium">{m.item_name}</td>
+                      <td className="px-2.5 py-1.5 text-right">{m.effective_quantity} {m.unit}</td>
+                      <td className="px-2.5 py-1.5 text-right">{formatINR(m.unit_rate)}</td>
+                      <td className="px-2.5 py-1.5 text-right font-semibold">{formatINR(m.line_cost)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="mt-3 grid grid-cols-2 gap-2 rounded-xl bg-slate-50 p-3 text-xs sm:grid-cols-4">
+              <div><span className="text-slate-500">Material:</span> <strong className="block text-slate-900">{formatINR(b.material_cost)}</strong></div>
+              <div><span className="text-slate-500">Labour+Pack+Other:</span> <strong className="block text-slate-900">{formatINR(b.labour_cost + b.packing_cost + b.other_cost)}</strong></div>
+              <div><span className="text-slate-500">Overhead ({b.overhead_percent}%):</span> <strong className="block text-slate-900">{formatINR(b.overhead_amount)}</strong></div>
+              <div><span className="text-slate-500">Unit Cost:</span> <strong className="block text-indigo-700 text-sm">{formatINR(b.unit_cost)}</strong></div>
+            </div>
+
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t pt-3">
+              <div className="text-xs text-slate-600">
+                Suggested Selling ({b.target_margin_percent}% margin): <strong className="text-emerald-700">{formatINR(b.suggested_selling_price)}</strong>
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="number"
+                  min="1"
+                  value={selectedBom?.bom_id === b.bom_id ? produceQty : 1}
+                  onChange={(e) => {
+                    setSelectedBom(b);
+                    setProduceQty(e.target.value);
+                  }}
+                  className="w-16 rounded-md border border-slate-300 px-2 py-1 text-xs"
+                />
+                <button
+                  onClick={() => handleProduce(b)}
+                  className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                >
+                  <Factory className="h-3.5 w-3.5" /> Produce & Post to Tally
+                </button>
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}

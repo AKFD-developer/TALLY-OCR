@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: akfd-tally-backend
+    runtime: python
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: TALLY_URL
+        value: http://127.0.0.1:9000
+      - key: TALLY_COMPANY
+        value: AKFD JOB WORK
+      - key: TALLY_PURCHASE_LEDGER
+        value: Purchase Ledger
+      - key: CORS_ORIGINS
+        value: "*"
+      - key: GEMINI_API_KEY
+        sync: false

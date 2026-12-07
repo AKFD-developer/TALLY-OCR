@@ -1,0 +1,926 @@
+import logging
+import re
+import time
+import urllib.error
+import urllib.request
+import uuid
+from datetime import datetime
+from typing import Dict, List, Optional, Tuple
+
+from app.config import settings
+from app.database import SessionLocal
+from app.models import TallyConfig
+
+logger = logging.getLogger("tally_service")
+logger.setLevel(logging.INFO)
+
+_supplier_cache = {"at": 0.0, "rows": []}
+_stock_cache = {"at": 0.0, "items": {}}
+_po_cache = {"at": 0.0, "rows": []}
+
+
+def get_runtime_tally_config(db=None) -> Tuple[str, str, str, str]:
+    """
+    Returns (tally_url, tally_company, purchase_ledger, gemini_api_key)
+    from DB TallyConfig if present, otherwise from .env settings.
+    """
+    own_session = db is None
+    session = SessionLocal() if own_session else db
+    try:
+        cfg = session.query(TallyConfig).filter(TallyConfig.id == 1).first()
+        if cfg:
+            url = (cfg.tally_url or settings.TALLY_URL or "http://127.0.0.1:9000").strip().rstrip("/")
+            if "localhost" in url:
+                url = url.replace("localhost", "127.0.0.1")
+            company = (cfg.tally_company or settings.TALLY_COMPANY or "AKFD JOB WORK").strip()
+            ledger = (cfg.purchase_ledger or settings.TALLY_PURCHASE_LEDGER or "Purchase Ledger").strip()
+            gemini_key = (cfg.gemini_api_key or settings.GEMINI_API_KEY or "").strip()
+            return url, company, ledger, gemini_key
+    except Exception as e:
+        logger.debug(f"Could not read TallyConfig from DB, using .env: {e}")
+    finally:
+        if own_session:
+            session.close()
+
+    url = (settings.TALLY_URL or "http://127.0.0.1:9000").strip().rstrip("/")
+    if "localhost" in url:
+        url = url.replace("localhost", "127.0.0.1")
+    return url, settings.TALLY_COMPANY, settings.TALLY_PURCHASE_LEDGER, settings.GEMINI_API_KEY
+
+
+def xml_escape(text: str) -> str:
+    if not text:
+        return ""
+    return (
+        str(text)
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
+        .replace("'", "&apos;")
+    )
+
+
+def clean_xml_text(s: str) -> str:
+    if not s:
+        return ""
+    return (
+        s.replace("&quot;", '"')
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&apos;", "'")
+        .replace("&#10;", " ")
+        .replace("&#13;", "")
+        .strip()
+    )
+
+
+def normalize_tally_unit(raw_unit: str) -> str:
+    if not raw_unit:
+        return "pcs"
+    u = str(raw_unit).strip().lower()
+    if u in {"nos", "no", "no.", "pcs", "pc", "piece", "pieces", "each"}:
+        return "pcs"
+    if u in {"box", "boxes", "pkt", "pkts", "packet"}:
+        return "Box"
+    if u in {"kg", "kgs", "kilo", "kilogram"}:
+        return "KG"
+    if u in {"ltr", "liter", "liters", "litre"}:
+        return "LTR"
+    if u in {"mtr", "meter", "meters"}:
+        return "Mtr"
+    if u in {"sqft", "sq ft", "sft"}:
+        return "Sqft"
+    if u in {"cft", "cbm"}:
+        return "Cft"
+    if u in {"set", "sets", "pair", "pairs"}:
+        return "Set"
+    if u in {"roll", "rolls"}:
+        return "Roll"
+    return "pcs"
+
+
+def parse_qty_and_unit(raw_str: str, default_unit: str = "pcs") -> Tuple[float, str]:
+    if not raw_str:
+        return 0.0, default_unit
+    s = raw_str.strip().replace(",", "")
+    num_m = re.search(r"([-+]?\d*\.?\d+)", s)
+    qty = float(num_m.group(1)) if num_m else 0.0
+    parts = s.split()
+    unit = parts[-1].strip() if len(parts) >= 2 else default_unit
+    return qty, unit
+
+
+def send_tally_request(xml_content: str, timeout: int = 20, custom_url: Optional[str] = None) -> str:
+    tally_url, _, _, _ = get_runtime_tally_config()
+    target_url = (custom_url or tally_url).strip().rstrip("/")
+    if "localhost" in target_url:
+        target_url = target_url.replace("localhost", "127.0.0.1")
+
+    req = urllib.request.Request(
+        target_url,
+        data=xml_content.encode("utf-8"),
+        headers={
+            "Content-Type": "text/xml;charset=utf-8",
+            "Connection": "close",
+            "User-Agent": "AKFD-Tally-ERP/1.0",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as response:
+        return response.read().decode("utf-8", errors="ignore")
+
+
+def get_tally_status(custom_url: Optional[str] = None, custom_company: Optional[str] = None) -> dict:
+    tally_url, tally_company, _, _ = get_runtime_tally_config()
+    url_to_use = (custom_url or tally_url).strip().rstrip("/")
+    company_to_use = (custom_company or tally_company).strip()
+
+    xml_req = """<ENVELOPE>
+  <HEADER>
+    <VERSION>1</VERSION>
+    <TALLYREQUEST>Export</TALLYREQUEST>
+    <TYPE>Collection</TYPE>
+    <ID>List of Companies</ID>
+  </HEADER>
+  <BODY>
+    <DESC>
+      <STATICVARIABLES>
+        <SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>
+      </STATICVARIABLES>
+      <TDL>
+        <TDLMESSAGE>
+          <COLLECTION NAME="List of Companies" ISINITIALIZE="Yes">
+            <TYPE>Company</TYPE>
+            <FETCH>Name, StartingFrom, GUID</FETCH>
+          </COLLECTION>
+        </TDLMESSAGE>
+      </TDL>
+    </DESC>
+  </BODY>
+</ENVELOPE>"""
+    try:
+        raw_xml = send_tally_request(xml_req, timeout=6, custom_url=url_to_use)
+        companies = [clean_xml_text(m) for m in re.findall(r'<COMPANY NAME="([^"]+)"', raw_xml)]
+        active_company = company_to_use if company_to_use in companies else (companies[0] if companies else company_to_use)
+        return {
+            "connected": True,
+            "company": active_company,
+            "companies": companies,
+            "url": url_to_use,
+            "status": "Online",
+        }
+    except Exception as e:
+        logger.warning(f"Failed to connect to Tally on {url_to_use}: {e}")
+        return {
+            "connected": False,
+            "company": company_to_use,
+            "companies": [],
+            "url": url_to_use,
+            "status": f"Offline ({str(e)})",
+        }
+
+
+def fetch_tally_stock_items(limit: int = 25000) -> List[dict]:
+    _, company_name, _, _ = get_runtime_tally_config()
+    xml_req = f"""<ENVELOPE>
+  <HEADER>
+    <VERSION>1</VERSION>
+    <TALLYREQUEST>Export</TALLYREQUEST>
+    <TYPE>Collection</TYPE>
+    <ID>StockList</ID>
+  </HEADER>
+  <BODY>
+    <DESC>
+      <STATICVARIABLES>
+        <SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>
+        <SVCURRENTCOMPANY>{xml_escape(company_name)}</SVCURRENTCOMPANY>
+      </STATICVARIABLES>
+      <TDL>
+        <TDLMESSAGE>
+          <COLLECTION NAME="StockList" ISINITIALIZE="Yes">
+            <TYPE>StockItem</TYPE>
+            <FETCH>Name, Parent, Category, BaseUnits, ClosingBalance, ClosingRate, ClosingValue</FETCH>
+          </COLLECTION>
+        </TDLMESSAGE>
+      </TDL>
+    </DESC>
+  </BODY>
+</ENVELOPE>"""
+    raw_xml = send_tally_request(xml_req, timeout=35)
+    items = []
+    stock_blocks = re.findall(r'<STOCKITEM NAME="([^"]+)"[^>]*>(.*?)</STOCKITEM>', raw_xml, re.DOTALL)
+    for name, content in stock_blocks[:limit]:
+        clean_name = clean_xml_text(name)
+        parent_m = re.search(r"<PARENT[^>]*>([^<]+)</PARENT>", content)
+        parent_group = clean_xml_text(parent_m.group(1)) if parent_m else ""
+
+        bal_m = re.search(r"<CLOSINGBALANCE[^>]*>([^<]+)</CLOSINGBALANCE>", content)
+        qty = 0.0
+        unit_from_bal = None
+        if bal_m:
+            qty, unit_from_bal = parse_qty_and_unit(bal_m.group(1), "")
+
+        unit_m = re.search(r"<BASEUNITS>([^<]+)</BASEUNITS>", content)
+        base_unit = clean_xml_text(unit_m.group(1)) if unit_m else ""
+        unit = unit_from_bal or base_unit or "pcs"
+
+        rate_m = re.search(r"<CLOSINGRATE[^>]*>([^<]+)</CLOSINGRATE>", content)
+        rate = 0.0
+        if rate_m:
+            raw_rate = rate_m.group(1).strip().replace(",", "")
+            num_r = re.search(r"([-+]?\d*\.?\d+)", raw_rate)
+            if num_r:
+                try:
+                    rate = float(num_r.group(1))
+                except ValueError:
+                    rate = 0.0
+
+        cat_m = re.search(r"<CATEGORY[^>]*>([^<]+)</CATEGORY>", content)
+        raw_cat = clean_xml_text(cat_m.group(1)) if cat_m else ""
+        cat_clean = "" if (not raw_cat or "not applicable" in raw_cat.lower() or "&#4;" in raw_cat) else raw_cat
+
+        items.append(
+            {
+                "name": clean_name,
+                "parent_group": parent_group or "STORE",
+                "category": cat_clean or parent_group or "Material",
+                "stock_quantity": qty,
+                "unit": unit,
+                "rate": rate,
+            }
+        )
+    return items
+
+
+def fetch_tally_ledgers(limit: int = 5000) -> List[dict]:
+    _, company_name, _, _ = get_runtime_tally_config()
+    xml_req = f"""<ENVELOPE>
+  <HEADER>
+    <VERSION>1</VERSION>
+    <TALLYREQUEST>Export</TALLYREQUEST>
+    <TYPE>Collection</TYPE>
+    <ID>LedgerList</ID>
+  </HEADER>
+  <BODY>
+    <DESC>
+      <STATICVARIABLES>
+        <SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>
+        <SVCURRENTCOMPANY>{xml_escape(company_name)}</SVCURRENTCOMPANY>
+      </STATICVARIABLES>
+      <TDL>
+        <TDLMESSAGE>
+          <COLLECTION NAME="LedgerList" ISINITIALIZE="Yes">
+            <TYPE>Ledger</TYPE>
+            <FETCH>Name, Parent, ClosingBalance</FETCH>
+          </COLLECTION>
+        </TDLMESSAGE>
+      </TDL>
+    </DESC>
+  </BODY>
+</ENVELOPE>"""
+    raw_xml = send_tally_request(xml_req, timeout=20)
+    ledgers = []
+    blocks = re.findall(r'<LEDGER NAME="([^"]+)"[^>]*>(.*?)</LEDGER>', raw_xml, re.DOTALL)
+    for name, content in blocks[:limit]:
+        parent_m = re.search(r"<PARENT[^>]*>([^<]+)</PARENT>", content)
+        bal_m = re.search(r"<CLOSINGBALANCE[^>]*>([^<]+)</CLOSINGBALANCE>", content)
+        bal = 0.0
+        if bal_m:
+            try:
+                bal = float(bal_m.group(1).strip().replace(",", ""))
+            except ValueError:
+                bal = 0.0
+        ledgers.append(
+            {
+                "name": clean_xml_text(name),
+                "parent": clean_xml_text(parent_m.group(1)) if parent_m else "",
+                "closing_balance": bal,
+            }
+        )
+    return ledgers
+
+
+def fetch_tally_suppliers(refresh: bool = False) -> List[dict]:
+    now = time.time()
+    if not refresh and _supplier_cache["rows"] and (now - _supplier_cache["at"] < 120):
+        return _supplier_cache["rows"]
+
+    _, company_name, _, _ = get_runtime_tally_config()
+    xml_req = f"""<ENVELOPE>
+  <HEADER>
+    <VERSION>1</VERSION>
+    <TALLYREQUEST>Export</TALLYREQUEST>
+    <TYPE>Collection</TYPE>
+    <ID>SupplierList</ID>
+  </HEADER>
+  <BODY>
+    <DESC>
+      <STATICVARIABLES>
+        <SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>
+        <SVCURRENTCOMPANY>{xml_escape(company_name)}</SVCURRENTCOMPANY>
+      </STATICVARIABLES>
+      <TDL>
+        <TDLMESSAGE>
+          <COLLECTION NAME="SupplierList" ISINITIALIZE="Yes">
+            <TYPE>Ledger</TYPE>
+            <CHILDOF>Sundry Creditors</CHILDOF>
+            <BELONGSTO>Yes</BELONGSTO>
+            <FETCH>Name, Parent, GUID, PartyGSTIN, StateName, LedgerPhone, LedgerMobile, IncomeTaxNumber, Address</FETCH>
+          </COLLECTION>
+        </TDLMESSAGE>
+      </TDL>
+    </DESC>
+  </BODY>
+</ENVELOPE>"""
+    raw_xml = send_tally_request(xml_req, timeout=20)
+    rows = []
+    blocks = re.findall(r'<LEDGER NAME="([^"]+)"[^>]*>(.*?)</LEDGER>', raw_xml, re.DOTALL)
+    for name, content in blocks:
+        gst_m = re.search(r"<PARTYGSTIN[^>]*>([^<]+)</PARTYGSTIN>", content)
+        state_m = re.search(r"<STATENAME[^>]*>([^<]+)</STATENAME>", content)
+        phone_m = re.search(r"<LEDGERMOBILE[^>]*>([^<]+)</LEDGERMOBILE>", content) or re.search(
+            r"<LEDGERPHONE[^>]*>([^<]+)</LEDGERPHONE>", content
+        )
+        guid_m = re.search(r"<GUID[^>]*>([^<]+)</GUID>", content)
+        addr_lines = [clean_xml_text(a) for a in re.findall(r"<ADDRESS[^>]*>([^<]+)</ADDRESS>", content)]
+        rows.append(
+            {
+                "name": clean_xml_text(name),
+                "gst": clean_xml_text(gst_m.group(1)) if gst_m else "",
+                "state": clean_xml_text(state_m.group(1)) if state_m else "",
+                "phone": clean_xml_text(phone_m.group(1)) if phone_m else "",
+                "address": ", ".join(a for a in addr_lines if a),
+                "tally_guid": clean_xml_text(guid_m.group(1)) if guid_m else "",
+            }
+        )
+    _supplier_cache["at"] = now
+    _supplier_cache["rows"] = rows
+    return rows
+
+
+def create_tally_ledger(name: str, parent_group: str = "Sundry Creditors") -> bool:
+    _, company_name, _, _ = get_runtime_tally_config()
+    escaped_name = xml_escape(name)
+    escaped_parent = xml_escape(parent_group)
+    is_billwise = "<ISBILLWISEON>Yes</ISBILLWISEON>" if "creditor" in parent_group.lower() or "debtor" in parent_group.lower() else ""
+    xml_req = f"""<ENVELOPE>
+  <HEADER>
+    <VERSION>1</VERSION>
+    <TALLYREQUEST>Import</TALLYREQUEST>
+    <TYPE>Data</TYPE>
+    <ID>All Masters</ID>
+  </HEADER>
+  <BODY>
+    <DESC>
+      <STATICVARIABLES>
+        <SVCURRENTCOMPANY>{xml_escape(company_name)}</SVCURRENTCOMPANY>
+      </STATICVARIABLES>
+    </DESC>
+    <DATA>
+      <TALLYMESSAGE xmlns:UDF="TallyUDF">
+        <LEDGER NAME="{escaped_name}" ACTION="Create">
+          <NAME.LIST><NAME>{escaped_name}</NAME></NAME.LIST>
+          <PARENT>{escaped_parent}</PARENT>
+          {is_billwise}
+        </LEDGER>
+      </TALLYMESSAGE>
+    </DATA>
+  </BODY>
+</ENVELOPE>"""
+    res = send_tally_request(xml_req, timeout=15)
+    return "<CREATED>1</CREATED>" in res or "<ALTERED>1</ALTERED>" in res or "already exists" in res.lower()
+
+
+def create_tally_stock_item(name: str, unit: str = "pcs", parent_group: str = "STORE") -> bool:
+    _, company_name, _, _ = get_runtime_tally_config()
+    escaped_name = xml_escape(name)
+    norm_unit = normalize_tally_unit(unit)
+    xml_req = f"""<ENVELOPE>
+  <HEADER>
+    <VERSION>1</VERSION>
+    <TALLYREQUEST>Import</TALLYREQUEST>
+    <TYPE>Data</TYPE>
+    <ID>All Masters</ID>
+  </HEADER>
+  <BODY>
+    <DESC>
+      <STATICVARIABLES>
+        <SVCURRENTCOMPANY>{xml_escape(company_name)}</SVCURRENTCOMPANY>
+      </STATICVARIABLES>
+    </DESC>
+    <DATA>
+      <TALLYMESSAGE xmlns:UDF="TallyUDF">
+        <STOCKGROUP NAME="{xml_escape(parent_group)}" ACTION="Create">
+          <NAME>{xml_escape(parent_group)}</NAME>
+        </STOCKGROUP>
+      </TALLYMESSAGE>
+      <TALLYMESSAGE xmlns:UDF="TallyUDF">
+        <STOCKITEM NAME="{escaped_name}" ACTION="Create">
+          <NAME.LIST><NAME>{escaped_name}</NAME></NAME.LIST>
+          <PARENT>{xml_escape(parent_group)}</PARENT>
+          <BASEUNITS>{xml_escape(norm_unit)}</BASEUNITS>
+          <GSTAPPLICABLE>&#4; Applicable</GSTAPPLICABLE>
+          <GSTTYPEOFSUPPLY>Goods</GSTTYPEOFSUPPLY>
+          <SRCOFGSTDETAILS>As per Company/Stock Group</SRCOFGSTDETAILS>
+        </STOCKITEM>
+      </TALLYMESSAGE>
+    </DATA>
+  </BODY>
+</ENVELOPE>"""
+    res = send_tally_request(xml_req, timeout=15)
+    return "<CREATED>1</CREATED>" in res or "<ALTERED>1</ALTERED>" in res or "already exists" in res.lower()
+
+
+def fetch_tally_boms(limit: int = 10000) -> List[dict]:
+    _, company_name, _, _ = get_runtime_tally_config()
+    xml_req = f"""<ENVELOPE>
+  <HEADER>
+    <VERSION>1</VERSION>
+    <TALLYREQUEST>Export</TALLYREQUEST>
+    <TYPE>Collection</TYPE>
+    <ID>BOMList</ID>
+  </HEADER>
+  <BODY>
+    <DESC>
+      <STATICVARIABLES>
+        <SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>
+        <SVCURRENTCOMPANY>{xml_escape(company_name)}</SVCURRENTCOMPANY>
+      </STATICVARIABLES>
+      <TDL>
+        <TDLMESSAGE>
+          <COLLECTION NAME="BOMList" ISINITIALIZE="Yes">
+            <TYPE>StockItem</TYPE>
+            <FETCH>Name, Parent, BaseUnits, MultiComponentList.*</FETCH>
+          </COLLECTION>
+        </TDLMESSAGE>
+      </TDL>
+    </DESC>
+  </BODY>
+</ENVELOPE>"""
+    raw_xml = send_tally_request(xml_req, timeout=35)
+    stock_blocks = re.findall(r'<STOCKITEM [^>]*NAME="([^"]+)"[^>]*>(.*?)</STOCKITEM>', raw_xml, re.DOTALL)
+    boms = []
+    for name, content in stock_blocks[:limit]:
+        if "<COMPONENTLISTNAME>" not in content:
+            continue
+        clean_prod = clean_xml_text(name)
+        parent_m = re.search(r"<PARENT[^>]*>([^<]+)</PARENT>", content)
+        parent = clean_xml_text(parent_m.group(1)) if parent_m else "Finished Goods"
+
+        bom_blocks = re.findall(r"<MULTICOMPONENTLIST\.LIST>(.*?)</MULTICOMPONENTLIST\.LIST>", content, re.DOTALL)
+        for b_block in bom_blocks:
+            name_m = re.search(r"<COMPONENTLISTNAME[^>]*>([^<]+)</COMPONENTLISTNAME>", b_block)
+            if not name_m:
+                continue
+            bom_title = clean_xml_text(name_m.group(1))
+            basic_m = re.search(r"<COMPONENTBASICQTY[^>]*>([^<]+)</COMPONENTBASICQTY>", b_block)
+            base_qty, base_unit = parse_qty_and_unit(basic_m.group(1) if basic_m else "1 pcs", "pcs")
+
+            components = []
+            comp_blocks = re.findall(r"<MULTICOMPONENTITEMLIST\.LIST>(.*?)</MULTICOMPONENTITEMLIST\.LIST>", b_block, re.DOTALL)
+            for c_block in comp_blocks:
+                c_name_m = re.search(r"<STOCKITEMNAME[^>]*>([^<]+)</STOCKITEMNAME>", c_block)
+                if not c_name_m:
+                    continue
+                c_name = clean_xml_text(c_name_m.group(1))
+                c_qty_m = re.search(r"<ACTUALQTY[^>]*>([^<]+)</ACTUALQTY>", c_block)
+                c_qty, c_unit = parse_qty_and_unit(c_qty_m.group(1) if c_qty_m else "1 pcs", "pcs")
+                c_godown_m = re.search(r"<GODOWNNAME[^>]*>([^<]+)</GODOWNNAME>", c_block)
+                godown = clean_xml_text(c_godown_m.group(1)) if c_godown_m else "Store"
+                components.append(
+                    {
+                        "item_name": c_name,
+                        "quantity": c_qty,
+                        "unit": c_unit,
+                        "godown": godown,
+                    }
+                )
+            boms.append(
+                {
+                    "product_name": clean_prod,
+                    "bom_name": bom_title,
+                    "base_quantity": base_qty or 1.0,
+                    "base_unit": base_unit,
+                    "parent_group": parent,
+                    "components": components,
+                }
+            )
+    return boms
+
+
+def fetch_tally_purchase_orders(limit: int = 500, force_refresh: bool = False) -> List[dict]:
+    now = time.time()
+    if not force_refresh and _po_cache["rows"] and (now - _po_cache["at"] < 60):
+        return _po_cache["rows"]
+
+    _, company_name, _, _ = get_runtime_tally_config()
+    xml_req = f"""<ENVELOPE>
+  <HEADER>
+    <VERSION>1</VERSION>
+    <TALLYREQUEST>Export</TALLYREQUEST>
+    <TYPE>Collection</TYPE>
+    <ID>POCollection</ID>
+  </HEADER>
+  <BODY>
+    <DESC>
+      <STATICVARIABLES>
+        <SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>
+        <SVCURRENTCOMPANY>{xml_escape(company_name)}</SVCURRENTCOMPANY>
+      </STATICVARIABLES>
+      <TDL>
+        <TDLMESSAGE>
+          <COLLECTION NAME="POCollection" ISINITIALIZE="Yes">
+            <TYPE>Voucher</TYPE>
+            <FILTERS>POFilter</FILTERS>
+            <FETCH>VoucherNumber, Date, PartyLedgerName, Reference, Narration, AllInventoryEntries.*</FETCH>
+          </COLLECTION>
+          <SYSTEM TYPE="Formulae" NAME="POFilter">$VoucherTypeName = "Purchase Order"</SYSTEM>
+        </TDLMESSAGE>
+      </TDL>
+    </DESC>
+  </BODY>
+</ENVELOPE>"""
+    raw_xml = send_tally_request(xml_req, timeout=25)
+    vouchers = re.findall(r"<VOUCHER\b[^>]*>(.*?)</VOUCHER>", raw_xml, re.DOTALL)
+    pos = []
+    for v in vouchers[:limit]:
+        v_num_m = re.search(r"<VOUCHERNUMBER[^>]*>([^<]+)</VOUCHERNUMBER>", v)
+        date_m = re.search(r"<DATE[^>]*>([^<]+)</DATE>", v)
+        party_m = re.search(r"<PARTYLEDGERNAME[^>]*>([^<]+)</PARTYLEDGERNAME>", v)
+        narr_m = re.search(r"<NARRATION[^>]*>([^<]+)</NARRATION>", v)
+
+        inv_blocks = re.findall(r"<ALLINVENTORYENTRIES\.LIST>(.*?)</ALLINVENTORYENTRIES\.LIST>", v, re.DOTALL)
+        items = []
+        total_amt = 0.0
+        for ib in inv_blocks:
+            it_m = re.search(r"<STOCKITEMNAME[^>]*>([^<]+)</STOCKITEMNAME>", ib)
+            qty_m = re.search(r"<ACTUALQTY[^>]*>([^<]+)</ACTUALQTY>", ib)
+            amt_m = re.search(r"<AMOUNT[^>]*>([^<]+)</AMOUNT>", ib)
+            rate_m = re.search(r"<RATE[^>]*>([^<]+)</RATE>", ib)
+            qty, unit = parse_qty_and_unit(qty_m.group(1) if qty_m else "1 pcs")
+            amt = abs(float(amt_m.group(1).strip())) if amt_m else 0.0
+            rate = 0.0
+            if rate_m:
+                num_r = re.search(r"([-+]?\d*\.?\d+)", rate_m.group(1))
+                if num_r:
+                    rate = float(num_r.group(1))
+            total_amt += amt
+            items.append(
+                {
+                    "item_name": clean_xml_text(it_m.group(1)) if it_m else "Item",
+                    "quantity": qty,
+                    "unit": unit,
+                    "rate": rate,
+                    "amount": amt,
+                }
+            )
+        pos.append(
+            {
+                "po_number": clean_xml_text(v_num_m.group(1)) if v_num_m else "",
+                "po_date": clean_xml_text(date_m.group(1)) if date_m else "",
+                "supplier_name": clean_xml_text(party_m.group(1)) if party_m else "",
+                "narration": clean_xml_text(narr_m.group(1)) if narr_m else "",
+                "total_amount": round(total_amt, 2),
+                "items": items,
+                "source": "TALLY",
+            }
+        )
+    _po_cache["at"] = now
+    _po_cache["rows"] = pos
+    return pos
+
+
+def create_tally_purchase_order(po_payload: dict) -> dict:
+    _, company_name, _, _ = get_runtime_tally_config()
+    po_number = str(po_payload.get("po_number") or "").strip()
+    supplier_name = str(po_payload.get("supplier_name") or "").strip()
+    if not po_number or not supplier_name:
+        return {"success": False, "message": "PO Number and Supplier Name are required."}
+
+    try:
+        create_tally_ledger(supplier_name, parent_group="Sundry Creditors")
+    except Exception as e:
+        logger.warning(f"Supplier ledger ensure warning: {e}")
+
+    raw_date = str(po_payload.get("po_date") or "").strip()
+    try:
+        date_str = datetime.strptime(raw_date[:10], "%Y-%m-%d").strftime("%Y%m%d") if raw_date else datetime.now().strftime("%Y%m%d")
+    except Exception:
+        date_str = datetime.now().strftime("%Y%m%d")
+
+    items = po_payload.get("items") or []
+    if not items:
+        return {"success": False, "message": "At least one item is required."}
+
+    inventory_xml_list = []
+    for it in items:
+        it_name = str(it.get("item_name") or it.get("description") or "Item").strip()
+        qty = float(it.get("quantity") or 1.0)
+        unit = normalize_tally_unit(it.get("unit") or "pcs")
+        rate = float(it.get("rate") or 0.0)
+        amt = float(it.get("amount") or (qty * rate))
+
+        try:
+            create_tally_stock_item(it_name, unit=unit, parent_group="STORE")
+        except Exception as e:
+            logger.warning(f"Stock item ensure warning ({it_name}): {e}")
+
+        inventory_xml_list.append(
+            f"""<ALLINVENTORYENTRIES.LIST>
+          <STOCKITEMNAME>{xml_escape(it_name)}</STOCKITEMNAME>
+          <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+          <RATE>{rate:g} / {xml_escape(unit)}</RATE>
+          <AMOUNT>-{amt:g}</AMOUNT>
+          <ACTUALQTY> {qty:g} {xml_escape(unit)}</ACTUALQTY>
+          <BILLEDQTY> {qty:g} {xml_escape(unit)}</BILLEDQTY>
+          <BATCHALLOCATIONS.LIST>
+            <GODOWNNAME>Store</GODOWNNAME>
+            <BATCHNAME>Primary Batch</BATCHNAME>
+            <AMOUNT>-{amt:g}</AMOUNT>
+            <ACTUALQTY> {qty:g} {xml_escape(unit)}</ACTUALQTY>
+            <BILLEDQTY> {qty:g} {xml_escape(unit)}</BILLEDQTY>
+          </BATCHALLOCATIONS.LIST>
+          <ACCOUNTINGALLOCATIONS.LIST>
+            <LEDGERNAME>Purchase</LEDGERNAME>
+            <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+            <AMOUNT>-{amt:g}</AMOUNT>
+          </ACCOUNTINGALLOCATIONS.LIST>
+        </ALLINVENTORYENTRIES.LIST>"""
+        )
+
+    narration = f"PO: {po_number} | Ordered For: {po_payload.get('ordered_for') or '-'} | {po_payload.get('remarks') or ''}".strip()
+    remote_id = f"AKFD-PO-{po_number}-{uuid.uuid4().hex[:8]}"
+
+    envelope = f"""<ENVELOPE>
+  <HEADER>
+    <VERSION>1</VERSION>
+    <TALLYREQUEST>Import</TALLYREQUEST>
+    <TYPE>Data</TYPE>
+    <ID>All Masters</ID>
+  </HEADER>
+  <BODY>
+    <DESC>
+      <STATICVARIABLES>
+        <SVCURRENTCOMPANY>{xml_escape(company_name)}</SVCURRENTCOMPANY>
+      </STATICVARIABLES>
+    </DESC>
+    <DATA>
+      <TALLYMESSAGE xmlns:UDF="TallyUDF">
+        <VOUCHER REMOTEID="{remote_id}" VCHTYPE="Purchase Order" ACTION="Create">
+          <DATE>{date_str}</DATE>
+          <VOUCHERTYPENAME>Purchase Order</VOUCHERTYPENAME>
+          <VOUCHERNUMBER>{xml_escape(po_number)}</VOUCHERNUMBER>
+          <PARTYLEDGERNAME>{xml_escape(supplier_name)}</PARTYLEDGERNAME>
+          <BASICBASEPARTYNAME>{xml_escape(supplier_name)}</BASICBASEPARTYNAME>
+          <REFERENCE>{xml_escape(po_number)}</REFERENCE>
+          <NARRATION>{xml_escape(narration)}</NARRATION>
+          {"".join(inventory_xml_list)}
+        </VOUCHER>
+      </TALLYMESSAGE>
+    </DATA>
+  </BODY>
+</ENVELOPE>"""
+
+    try:
+        res = send_tally_request(envelope, timeout=15)
+        if ("<CREATED>1</CREATED>" in res or "<ALTERED>1</ALTERED>" in res) and "<ERRORS>0</ERRORS>" in res:
+            return {"success": True, "message": f"PO #{po_number} created in Tally Prime.", "tally_voucher_number": po_number}
+        err_m = re.search(r"<LINEERROR>(.*?)</LINEERROR>", res, re.DOTALL)
+        err_msg = err_m.group(1).strip() if err_m else "Tally did not confirm PO creation."
+        return {"success": False, "message": f"Tally Prime: {err_msg}"}
+    except Exception as e:
+        return {"success": False, "message": f"Tally connection error: {e}"}
+
+
+def push_purchase_voucher_to_tally(
+    date_str: str,
+    invoice_number: str,
+    vendor_name: str,
+    amount: float,
+    narration: str,
+    items: Optional[List[dict]] = None,
+    po_no: Optional[str] = None,
+    stock_group: str = "STORE",
+) -> dict:
+    _, company_name, purchase_ledger, _ = get_runtime_tally_config()
+    try:
+        tally_date = datetime.strptime(date_str[:10], "%Y-%m-%d").strftime("%Y%m%d") if date_str else datetime.now().strftime("%Y%m%d")
+    except Exception:
+        tally_date = datetime.now().strftime("%Y%m%d")
+
+    sg_lower = (stock_group or "").lower()
+    if "wood" in sg_lower:
+        godown_name, sg_clean = "Wood Department", "Wood Department"
+    elif "part" in sg_lower:
+        godown_name, sg_clean = "Parts", "Parts"
+    else:
+        godown_name, sg_clean = "Store", "STORE"
+
+    try:
+        create_tally_ledger(vendor_name or "Cash Vendor", "Sundry Creditors")
+        create_tally_ledger(purchase_ledger or "Purchase Ledger", "Purchase Accounts")
+    except Exception as e:
+        logger.warning(f"Master ledger ensure warning: {e}")
+
+    effective_items = items or [
+        {"item_name": "Raw Material / Store Item", "quantity": 1, "unit": "pcs", "rate": float(amount or 0), "total": float(amount or 0)}
+    ]
+    inventory_xml = []
+    computed_total = 0.0
+    for it in effective_items:
+        it_name = str(it.get("item_name") or it.get("name") or "Store Item").strip()
+        qty = float(it.get("quantity") or 1.0)
+        unit = normalize_tally_unit(it.get("unit") or "pcs")
+        rate = float(it.get("rate") or 0.0)
+        line_total = float(it.get("total") or it.get("amount") or (qty * rate))
+        if line_total <= 0 and rate > 0:
+            line_total = qty * rate
+        computed_total += line_total
+
+        try:
+            create_tally_stock_item(it_name, unit=unit, parent_group=sg_clean)
+        except Exception as e:
+            logger.warning(f"Stock item ensure warning ({it_name}): {e}")
+
+        po_ref_xml = f"<BASICPURCHASEORDERNO>{xml_escape(po_no)}</BASICPURCHASEORDERNO>" if po_no else ""
+        inventory_xml.append(
+            f"""<ALLINVENTORYENTRIES.LIST>
+          <STOCKITEMNAME>{xml_escape(it_name)}</STOCKITEMNAME>
+          <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+          <RATE>{rate:g} / {xml_escape(unit)}</RATE>
+          <AMOUNT>-{line_total:g}</AMOUNT>
+          <ACTUALQTY> {qty:g} {xml_escape(unit)}</ACTUALQTY>
+          <BILLEDQTY> {qty:g} {xml_escape(unit)}</BILLEDQTY>
+          <BATCHALLOCATIONS.LIST>
+            <GODOWNNAME>{xml_escape(godown_name)}</GODOWNNAME>
+            <BATCHNAME>Primary Batch</BATCHNAME>
+            {po_ref_xml}
+            <AMOUNT>-{line_total:g}</AMOUNT>
+            <ACTUALQTY> {qty:g} {xml_escape(unit)}</ACTUALQTY>
+            <BILLEDQTY> {qty:g} {xml_escape(unit)}</BILLEDQTY>
+          </BATCHALLOCATIONS.LIST>
+          <ACCOUNTINGALLOCATIONS.LIST>
+            <LEDGERNAME>{xml_escape(purchase_ledger)}</LEDGERNAME>
+            <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+            <AMOUNT>-{line_total:g}</AMOUNT>
+          </ACCOUNTINGALLOCATIONS.LIST>
+        </ALLINVENTORYENTRIES.LIST>"""
+        )
+
+    final_amt = float(amount) if float(amount or 0) > 0 else computed_total
+    full_narration = f"{narration} | PO Ref: {po_no}" if po_no else narration
+    remote_id = f"AKFD-BILL-{invoice_number}-{uuid.uuid4().hex[:8]}"
+
+    envelope = f"""<ENVELOPE>
+  <HEADER>
+    <VERSION>1</VERSION>
+    <TALLYREQUEST>Import</TALLYREQUEST>
+    <TYPE>Data</TYPE>
+    <ID>Vouchers</ID>
+  </HEADER>
+  <BODY>
+    <DESC>
+      <STATICVARIABLES>
+        <SVCURRENTCOMPANY>{xml_escape(company_name)}</SVCURRENTCOMPANY>
+      </STATICVARIABLES>
+    </DESC>
+    <DATA>
+      <TALLYMESSAGE xmlns:UDF="TallyUDF">
+        <VOUCHER REMOTEID="{remote_id}" VCHTYPE="Purchase" ACTION="Create">
+          <DATE>{tally_date}</DATE>
+          <VOUCHERTYPENAME>Purchase</VOUCHERTYPENAME>
+          <VOUCHERNUMBER>{xml_escape(invoice_number)}</VOUCHERNUMBER>
+          <REFERENCE>{xml_escape(invoice_number)}</REFERENCE>
+          <PARTYLEDGERNAME>{xml_escape(vendor_name)}</PARTYLEDGERNAME>
+          <BASICBASEPARTYNAME>{xml_escape(vendor_name)}</BASICBASEPARTYNAME>
+          <NARRATION>{xml_escape(full_narration)}</NARRATION>
+          <ALLLEDGERENTRIES.LIST>
+            <LEDGERNAME>{xml_escape(vendor_name)}</LEDGERNAME>
+            <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+            <AMOUNT>{final_amt:g}</AMOUNT>
+          </ALLLEDGERENTRIES.LIST>
+          {"".join(inventory_xml)}
+        </VOUCHER>
+      </TALLYMESSAGE>
+    </DATA>
+  </BODY>
+</ENVELOPE>"""
+
+    try:
+        res = send_tally_request(envelope, timeout=20)
+        if ("<CREATED>1</CREATED>" in res or "<ALTERED>1</ALTERED>" in res) and "<ERRORS>0</ERRORS>" in res:
+            return {"success": True, "message": f"Purchase Voucher #{invoice_number} pushed to Tally."}
+        err_m = re.search(r"<LINEERROR>(.*?)</LINEERROR>", res, re.DOTALL)
+        err_msg = err_m.group(1).strip() if err_m else "Tally did not confirm Purchase Voucher."
+        return {"success": False, "message": f"Tally Prime: {err_msg}"}
+    except Exception as e:
+        return {"success": False, "message": f"Tally connection error: {e}"}
+
+
+def push_manufacturing_journal_to_tally(
+    product_name: str,
+    produced_qty: float,
+    produced_unit: str,
+    components: List[dict],
+    date_str: Optional[str] = None,
+    narration: str = "",
+) -> dict:
+    """
+    Posts a Stock Journal voucher in Tally consuming raw materials and producing finished goods.
+    """
+    _, company_name, _, _ = get_runtime_tally_config()
+    try:
+        tally_date = datetime.strptime(date_str[:10], "%Y-%m-%d").strftime("%Y%m%d") if date_str else datetime.now().strftime("%Y%m%d")
+    except Exception:
+        tally_date = datetime.now().strftime("%Y%m%d")
+
+    p_unit = normalize_tally_unit(produced_unit or "pcs")
+    try:
+        create_tally_stock_item(product_name, unit=p_unit, parent_group="Finished Goods")
+    except Exception:
+        pass
+
+    out_entries = []
+    total_rm_value = 0.0
+    for c in components:
+        c_name = str(c.get("item_name") or "").strip()
+        c_qty = float(c.get("quantity") or 0.0)
+        c_unit = normalize_tally_unit(c.get("unit") or "pcs")
+        c_rate = float(c.get("rate") or 0.0)
+        c_amt = round(c_qty * c_rate, 2)
+        total_rm_value += c_amt
+        godown = str(c.get("godown") or "Store")
+        out_entries.append(
+            f"""<INVENTORYENTRIESOUT.LIST>
+          <STOCKITEMNAME>{xml_escape(c_name)}</STOCKITEMNAME>
+          <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+          <RATE>{c_rate:g} / {xml_escape(c_unit)}</RATE>
+          <AMOUNT>{c_amt:g}</AMOUNT>
+          <ACTUALQTY> {c_qty:g} {xml_escape(c_unit)}</ACTUALQTY>
+          <BILLEDQTY> {c_qty:g} {xml_escape(c_unit)}</BILLEDQTY>
+          <BATCHALLOCATIONS.LIST>
+            <GODOWNNAME>{xml_escape(godown)}</GODOWNNAME>
+            <BATCHNAME>Primary Batch</BATCHNAME>
+            <AMOUNT>{c_amt:g}</AMOUNT>
+            <ACTUALQTY> {c_qty:g} {xml_escape(c_unit)}</ACTUALQTY>
+            <BILLEDQTY> {c_qty:g} {xml_escape(c_unit)}</BILLEDQTY>
+          </BATCHALLOCATIONS.LIST>
+        </INVENTORYENTRIESOUT.LIST>"""
+        )
+
+    eff_rate = round(total_rm_value / produced_qty, 2) if produced_qty > 0 else 0.0
+    in_entry = f"""<INVENTORYENTRIESIN.LIST>
+          <STOCKITEMNAME>{xml_escape(product_name)}</STOCKITEMNAME>
+          <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+          <RATE>{eff_rate:g} / {xml_escape(p_unit)}</RATE>
+          <AMOUNT>-{total_rm_value:g}</AMOUNT>
+          <ACTUALQTY> {produced_qty:g} {xml_escape(p_unit)}</ACTUALQTY>
+          <BILLEDQTY> {produced_qty:g} {xml_escape(p_unit)}</BILLEDQTY>
+          <BATCHALLOCATIONS.LIST>
+            <GODOWNNAME>Store</GODOWNNAME>
+            <BATCHNAME>Primary Batch</BATCHNAME>
+            <AMOUNT>-{total_rm_value:g}</AMOUNT>
+            <ACTUALQTY> {produced_qty:g} {xml_escape(p_unit)}</ACTUALQTY>
+            <BILLEDQTY> {produced_qty:g} {xml_escape(p_unit)}</BILLEDQTY>
+          </BATCHALLOCATIONS.LIST>
+        </INVENTORYENTRIESIN.LIST>"""
+
+    remote_id = f"AKFD-MFG-{uuid.uuid4().hex[:10]}"
+    envelope = f"""<ENVELOPE>
+  <HEADER>
+    <VERSION>1</VERSION>
+    <TALLYREQUEST>Import</TALLYREQUEST>
+    <TYPE>Data</TYPE>
+    <ID>Vouchers</ID>
+  </HEADER>
+  <BODY>
+    <DESC>
+      <STATICVARIABLES>
+        <SVCURRENTCOMPANY>{xml_escape(company_name)}</SVCURRENTCOMPANY>
+      </STATICVARIABLES>
+    </DESC>
+    <DATA>
+      <TALLYMESSAGE xmlns:UDF="TallyUDF">
+        <VOUCHER REMOTEID="{remote_id}" VCHTYPE="Stock Journal" ACTION="Create">
+          <DATE>{tally_date}</DATE>
+          <VOUCHERTYPENAME>Stock Journal</VOUCHERTYPENAME>
+          <NARRATION>{xml_escape(narration or f"Production of {produced_qty} {p_unit} {product_name}")}</NARRATION>
+          {"".join(out_entries)}
+          {in_entry}
+        </VOUCHER>
+      </TALLYMESSAGE>
+    </DATA>
+  </BODY>
+</ENVELOPE>"""
+
+    try:
+        res = send_tally_request(envelope, timeout=20)
+        if ("<CREATED>1</CREATED>" in res or "<ALTERED>1</ALTERED>" in res) and "<ERRORS>0</ERRORS>" in res:
+            return {"success": True, "message": f"Stock Journal for {product_name} posted to Tally."}
+        err_m = re.search(r"<LINEERROR>(.*?)</LINEERROR>", res, re.DOTALL)
+        err_msg = err_m.group(1).strip() if err_m else "Tally did not confirm Stock Journal."
+        return {"success": False, "message": f"Tally Prime: {err_msg}"}
+    except Exception as e:
+        return {"success": False, "message": f"Tally connection error: {e}"}

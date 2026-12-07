@@ -1,0 +1,242 @@
+import json
+import uuid
+from datetime import datetime
+from pathlib import Path
+from typing import List, Optional
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+
+from app.database import get_db
+from app.models import PurchaseOrder, ScannedInvoice, StockMovement
+from app.services.costing_service import update_stock_weighted_avg
+from app.services.invoice_ocr import scan_invoice_file
+from app.services.tally_service import push_purchase_voucher_to_tally
+
+router = APIRouter(prefix="/api/invoices", tags=["invoices-ocr"])
+
+UPLOAD_DIR = Path(__file__).resolve().parents[2] / "uploads" / "invoices"
+
+
+class InvoiceItemIn(BaseModel):
+    item_name: str
+    quantity: float = 1.0
+    unit: str = "pcs"
+    rate: float = 0.0
+    total: float = 0.0
+
+
+class InvoiceSaveIn(BaseModel):
+    invoice_number: str
+    invoice_date: Optional[str] = None
+    vendor_name: str
+    vendor_gst: Optional[str] = ""
+    po_id: Optional[str] = None
+    po_number: Optional[str] = ""
+    stock_group: str = "STORE"
+    subtotal: float = 0.0
+    gst_amount: float = 0.0
+    total_amount: float = 0.0
+    file_path: Optional[str] = None
+    update_stock: bool = True
+    push_to_tally: bool = True
+    items: List[InvoiceItemIn]
+
+
+def serialize_invoice(inv: ScannedInvoice) -> dict:
+    try:
+        items = json.loads(inv.items_json or "[]")
+    except Exception:
+        items = []
+    return {
+        "id": inv.id,
+        "invoice_number": inv.invoice_number,
+        "invoice_date": inv.invoice_date,
+        "vendor_name": inv.vendor_name,
+        "vendor_gst": inv.vendor_gst,
+        "po_id": inv.po_id,
+        "po_number": inv.po_number,
+        "stock_group": inv.stock_group,
+        "subtotal": inv.subtotal,
+        "gst_amount": inv.gst_amount,
+        "total_amount": inv.total_amount,
+        "items": items,
+        "file_path": inv.file_path,
+        "status": inv.status,
+        "tally_synced": inv.tally_synced,
+        "tally_error": inv.tally_error,
+        "created_at": inv.created_at.isoformat() if inv.created_at else None,
+    }
+
+
+@router.post("/scan")
+def scan_uploaded_invoice(file: UploadFile = File(...), db: Session = Depends(get_db)):
+    ext = Path(file.filename or "").suffix.lower()
+    if ext not in {".pdf", ".png", ".jpg", ".jpeg", ".webp"}:
+        raise HTTPException(status_code=400, detail="Upload a PDF, PNG, JPG, or WebP invoice.")
+
+    content = file.file.read(25 * 1024 * 1024 + 1)
+    if not content or len(content) > 25 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="File must be between 1 byte and 25 MB.")
+
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    saved_name = f"{uuid.uuid4().hex}{ext}"
+    saved_path = UPLOAD_DIR / saved_name
+    saved_path.write_bytes(content)
+
+    extracted = scan_invoice_file(str(saved_path))
+
+    # Try auto-matching an open PO by vendor name
+    vendor_low = (extracted.get("vendor_name") or "").strip().lower()
+    suggested_po = None
+    if vendor_low:
+        open_pos = db.query(PurchaseOrder).filter(PurchaseOrder.status.in_(["OPEN", "PARTIAL"])).all()
+        for po in open_pos:
+            if vendor_low in po.supplier_name.lower() or po.supplier_name.lower() in vendor_low:
+                suggested_po = {"id": po.id, "po_number": po.po_number, "supplier_name": po.supplier_name, "grand_total": po.grand_total}
+                break
+
+    extracted["file_path"] = f"/uploads/invoices/{saved_name}"
+    extracted["suggested_po"] = suggested_po
+    return extracted
+
+
+@router.get("")
+def list_invoices(db: Session = Depends(get_db)):
+    rows = db.query(ScannedInvoice).order_by(ScannedInvoice.created_at.desc()).all()
+    return {"invoices": [serialize_invoice(r) for r in rows]}
+
+
+@router.post("", status_code=201)
+def save_and_process_invoice(payload: InvoiceSaveIn, db: Session = Depends(get_db)):
+    inv_num = payload.invoice_number.strip()
+    if not inv_num or not payload.vendor_name.strip():
+        raise HTTPException(status_code=400, detail="Invoice number and vendor name are required.")
+
+    inv_date = (payload.invoice_date or "").strip() or datetime.now().strftime("%Y-%m-%d")
+    items_dicts = [it.model_dump() for it in payload.items]
+
+    po = None
+    po_number = (payload.po_number or "").strip()
+    if payload.po_id:
+        po = db.query(PurchaseOrder).filter(PurchaseOrder.id == payload.po_id).first()
+    elif po_number:
+        po = db.query(PurchaseOrder).filter(PurchaseOrder.po_number == po_number).first()
+
+    if po:
+        po_number = po.po_number
+        # Update PO item received quantities
+        for inv_it in items_dicts:
+            inv_name_low = inv_it["item_name"].strip().lower()
+            for po_it in po.items:
+                if po_it.item_name.strip().lower() == inv_name_low or inv_name_low in po_it.item_name.strip().lower():
+                    po_it.received_quantity = round(float(po_it.received_quantity or 0) + float(inv_it.get("quantity") or 0), 4)
+                    break
+        all_received = all((i.received_quantity or 0) >= (i.quantity or 0) for i in po.items) if po.items else False
+        any_received = any((i.received_quantity or 0) > 0 for i in po.items)
+        po.status = "RECEIVED" if all_received else ("PARTIAL" if any_received else po.status)
+
+    if payload.update_stock:
+        for inv_it in items_dicts:
+            qty = float(inv_it.get("quantity") or 0)
+            rate = float(inv_it.get("rate") or 0)
+            if rate <= 0 and qty > 0 and float(inv_it.get("total") or 0) > 0:
+                rate = round(float(inv_it["total"]) / qty, 2)
+            st = update_stock_weighted_avg(
+                db,
+                item_name=inv_it["item_name"].strip(),
+                added_qty=qty,
+                unit_rate=rate,
+                unit=inv_it.get("unit") or "pcs",
+                tally_parent=payload.stock_group or "STORE",
+                source=f"Invoice #{inv_num}",
+            )
+            db.add(
+                StockMovement(
+                    stock_item_id=st.id,
+                    item_name=st.name,
+                    movement_type="IN",
+                    quantity=qty,
+                    unit=st.unit,
+                    rate=rate,
+                    reference_type="PO" if po_number else "INVOICE",
+                    reference_no=po_number or inv_num,
+                    notes=f"Received via Invoice {inv_num} ({payload.vendor_name})",
+                )
+            )
+
+    inv = ScannedInvoice(
+        invoice_number=inv_num,
+        invoice_date=inv_date,
+        vendor_name=payload.vendor_name.strip(),
+        vendor_gst=(payload.vendor_gst or "").strip(),
+        po_id=po.id if po else None,
+        po_number=po_number,
+        stock_group=payload.stock_group or "STORE",
+        subtotal=float(payload.subtotal or 0),
+        gst_amount=float(payload.gst_amount or 0),
+        total_amount=float(payload.total_amount or 0),
+        items_json=json.dumps(items_dicts),
+        file_path=payload.file_path,
+        status="VERIFIED",
+    )
+    db.add(inv)
+    db.flush()
+
+    if payload.push_to_tally:
+        res = push_purchase_voucher_to_tally(
+            date_str=inv.invoice_date,
+            invoice_number=inv.invoice_number,
+            vendor_name=inv.vendor_name,
+            amount=inv.total_amount,
+            narration=f"Purchase Invoice {inv.invoice_number} from {inv.vendor_name}",
+            items=items_dicts,
+            po_no=po_number or None,
+            stock_group=inv.stock_group,
+        )
+        inv.tally_synced = bool(res.get("success"))
+        inv.tally_error = None if inv.tally_synced else res.get("message")
+        if inv.tally_synced:
+            inv.status = "SYNCED_TO_TALLY"
+
+    db.commit()
+    db.refresh(inv)
+    return serialize_invoice(inv)
+
+
+@router.post("/{invoice_id}/push-to-tally")
+def push_existing_invoice_to_tally(invoice_id: str, db: Session = Depends(get_db)):
+    inv = db.query(ScannedInvoice).filter(ScannedInvoice.id == invoice_id).first()
+    if not inv:
+        raise HTTPException(status_code=404, detail="Invoice not found.")
+    try:
+        items = json.loads(inv.items_json or "[]")
+    except Exception:
+        items = []
+
+    res = push_purchase_voucher_to_tally(
+        date_str=inv.invoice_date,
+        invoice_number=inv.invoice_number,
+        vendor_name=inv.vendor_name,
+        amount=inv.total_amount,
+        narration=f"Purchase Invoice {inv.invoice_number} from {inv.vendor_name}",
+        items=items,
+        po_no=inv.po_number or None,
+        stock_group=inv.stock_group,
+    )
+    inv.tally_synced = bool(res.get("success"))
+    inv.tally_error = None if inv.tally_synced else res.get("message")
+    if inv.tally_synced:
+        inv.status = "SYNCED_TO_TALLY"
+    db.commit()
+    return {"success": inv.tally_synced, "message": res.get("message"), "invoice": serialize_invoice(inv)}
+
+
+@router.delete("/{invoice_id}")
+def delete_invoice(invoice_id: str, db: Session = Depends(get_db)):
+    inv = db.query(ScannedInvoice).filter(ScannedInvoice.id == invoice_id).first()
+    if not inv:
+        raise HTTPException(status_code=404, detail="Invoice not found.")
+    db.delete(inv)
+    db.commit()
+    return {"deleted": True}
