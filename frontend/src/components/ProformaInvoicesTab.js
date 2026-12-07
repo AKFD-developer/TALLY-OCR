@@ -9,14 +9,11 @@ export default function ProformaInvoicesTab({ boms = [] }) {
   const [piDate, setPiDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [customerName, setCustomerName] = useState("");
   const [customerGst, setCustomerGst] = useState("");
-  const [customerPhone, setCustomerPhone] = useState("");
-  const [customerAddress, setCustomerAddress] = useState("");
   const [packing, setPacking] = useState(0);
   const [freight, setFreight] = useState(0);
   const [installation, setInstallation] = useState(0);
   const [gstPercent, setGstPercent] = useState(18);
   const [advance, setAdvance] = useState(0);
-  const [notes, setNotes] = useState("");
   const [items, setItems] = useState([{ product_name: "", hsn_code: "", quantity: 1, unit: "pcs", rate: 0 }]);
   const [saving, setSaving] = useState(false);
 
@@ -67,14 +64,11 @@ export default function ProformaInvoicesTab({ boms = [] }) {
           pi_date: piDate,
           customer_name: customerName,
           customer_gst: customerGst,
-          customer_phone: customerPhone,
-          customer_address: customerAddress,
           packing_charges: Number(packing || 0),
           freight_charges: Number(freight || 0),
           installation_charges: Number(installation || 0),
           gst_percent: Number(gstPercent || 0),
           advance_amount: Number(advance || 0),
-          notes,
           items: valid.map((i) => ({
             product_name: i.product_name,
             hsn_code: i.hsn_code,
@@ -86,13 +80,10 @@ export default function ProformaInvoicesTab({ boms = [] }) {
       });
       setCustomerName("");
       setCustomerGst("");
-      setCustomerPhone("");
-      setCustomerAddress("");
       setPacking(0);
       setFreight(0);
       setInstallation(0);
       setAdvance(0);
-      setNotes("");
       setItems([{ product_name: "", hsn_code: "", quantity: 1, unit: "pcs", rate: 0 }]);
       await loadPIs();
     } catch (err) {
@@ -110,33 +101,36 @@ export default function ProformaInvoicesTab({ boms = [] }) {
 
   return (
     <div className="space-y-6">
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm no-print">
-        <h3 className="text-base font-bold text-slate-900">Create Proforma Invoice (PI)</h3>
+      <div className="border border-border bg-surface p-5 no-print">
+        <div className="border-b border-border pb-3">
+          <span className="font-mono text-[10px] uppercase tracking-wider text-accent">Sales Quotation</span>
+          <h3 className="text-base font-semibold tracking-tight text-foreground">Create Proforma Invoice (PI)</h3>
+        </div>
         <form onSubmit={handleCreate} className="mt-4 space-y-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
             <div>
-              <label className="block text-xs font-semibold text-slate-600">PI Number</label>
-              <input value={piNumber} onChange={(e) => setPiNumber(e.target.value)} required className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+              <label className="block font-mono text-[10px] uppercase tracking-wider text-muted">PI Number</label>
+              <input value={piNumber} onChange={(e) => setPiNumber(e.target.value)} required className="mt-1 w-full border border-border bg-background px-3 py-2 font-mono text-xs focus:border-foreground focus:outline-none" />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-600">PI Date</label>
-              <input type="date" value={piDate} onChange={(e) => setPiDate(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+              <label className="block font-mono text-[10px] uppercase tracking-wider text-muted">PI Date</label>
+              <input type="date" value={piDate} onChange={(e) => setPiDate(e.target.value)} className="mt-1 w-full border border-border bg-background px-3 py-2 font-mono text-xs focus:border-foreground focus:outline-none" />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-600">Customer / Party Name</label>
-              <input value={customerName} onChange={(e) => setCustomerName(e.target.value)} required placeholder="Client name..." className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+              <label className="block font-mono text-[10px] uppercase tracking-wider text-muted">Customer / Party</label>
+              <input value={customerName} onChange={(e) => setCustomerName(e.target.value)} required placeholder="Client name..." className="mt-1 w-full border border-border bg-background px-3 py-2 text-sm focus:border-foreground focus:outline-none" />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-600">Customer GSTIN</label>
-              <input value={customerGst} onChange={(e) => setCustomerGst(e.target.value)} placeholder="Optional" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+              <label className="block font-mono text-[10px] uppercase tracking-wider text-muted">Customer GSTIN</label>
+              <input value={customerGst} onChange={(e) => setCustomerGst(e.target.value)} placeholder="Optional" className="mt-1 w-full border border-border bg-background px-3 py-2 font-mono text-xs focus:border-foreground focus:outline-none" />
             </div>
           </div>
 
-          <div className="overflow-x-auto rounded-xl border border-slate-200">
+          <div className="overflow-x-auto border border-border">
             <table className="w-full text-left text-sm">
-              <thead className="bg-slate-50 text-xs font-semibold uppercase text-slate-600">
+              <thead className="border-b border-border bg-background font-mono text-[10px] uppercase tracking-wider text-muted">
                 <tr>
-                  <th className="px-3 py-2">Product (Auto-fills Suggested Price from Costing)</th>
+                  <th className="px-3 py-2">Product (Auto-fills from BOM Costing)</th>
                   <th className="px-3 py-2 w-24">HSN</th>
                   <th className="px-3 py-2 w-20">Qty</th>
                   <th className="px-3 py-2 w-20">Unit</th>
@@ -145,34 +139,28 @@ export default function ProformaInvoicesTab({ boms = [] }) {
                   <th className="px-3 py-2 w-10"></th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-border">
                 {items.map((it, idx) => (
                   <tr key={idx}>
                     <td className="p-2">
-                      <input
-                        list="pi-bom-products"
-                        value={it.product_name}
-                        onChange={(e) => updateItem(idx, "product_name", e.target.value)}
-                        placeholder="Product name..."
-                        className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-sm"
-                      />
+                      <input list="pi-bom-products" value={it.product_name} onChange={(e) => updateItem(idx, "product_name", e.target.value)} placeholder="Product name..." className="w-full border border-border bg-background px-2.5 py-1.5 text-sm focus:border-foreground focus:outline-none" />
                     </td>
                     <td className="p-2">
-                      <input value={it.hsn_code} onChange={(e) => updateItem(idx, "hsn_code", e.target.value)} className="w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm" />
+                      <input value={it.hsn_code} onChange={(e) => updateItem(idx, "hsn_code", e.target.value)} className="w-full border border-border bg-background px-2 py-1.5 font-mono text-xs focus:border-foreground focus:outline-none" />
                     </td>
                     <td className="p-2">
-                      <input type="number" step="any" value={it.quantity} onChange={(e) => updateItem(idx, "quantity", e.target.value)} className="w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm" />
+                      <input type="number" step="any" value={it.quantity} onChange={(e) => updateItem(idx, "quantity", e.target.value)} className="w-full border border-border bg-background px-2 py-1.5 font-mono text-xs focus:border-foreground focus:outline-none" />
                     </td>
                     <td className="p-2">
-                      <input value={it.unit} onChange={(e) => updateItem(idx, "unit", e.target.value)} className="w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm" />
+                      <input value={it.unit} onChange={(e) => updateItem(idx, "unit", e.target.value)} className="w-full border border-border bg-background px-2 py-1.5 font-mono text-xs focus:border-foreground focus:outline-none" />
                     </td>
                     <td className="p-2">
-                      <input type="number" step="any" value={it.rate} onChange={(e) => updateItem(idx, "rate", e.target.value)} className="w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm" />
+                      <input type="number" step="any" value={it.rate} onChange={(e) => updateItem(idx, "rate", e.target.value)} className="w-full border border-border bg-background px-2 py-1.5 font-mono text-xs focus:border-foreground focus:outline-none" />
                     </td>
-                    <td className="p-2 text-right font-medium">{formatINR(Number(it.quantity || 0) * Number(it.rate || 0))}</td>
+                    <td className="p-2 text-right font-mono text-xs font-semibold">{formatINR(Number(it.quantity || 0) * Number(it.rate || 0))}</td>
                     <td className="p-2 text-center">
                       {items.length > 1 && (
-                        <button type="button" onClick={() => setItems(items.filter((_, i) => i !== idx))} className="text-rose-500">
+                        <button type="button" onClick={() => setItems(items.filter((_, i) => i !== idx))} className="text-muted hover:text-accent">
                           <Trash2 className="h-4 w-4" />
                         </button>
                       )}
@@ -190,60 +178,60 @@ export default function ProformaInvoicesTab({ boms = [] }) {
 
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
             <div>
-              <label className="block text-xs font-semibold text-slate-600">Packing (₹)</label>
-              <input type="number" value={packing} onChange={(e) => setPacking(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm" />
+              <label className="block font-mono text-[10px] uppercase tracking-wider text-muted">Packing (₹)</label>
+              <input type="number" value={packing} onChange={(e) => setPacking(e.target.value)} className="mt-1 w-full border border-border bg-background px-2.5 py-1.5 font-mono text-xs" />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-600">Freight (₹)</label>
-              <input type="number" value={freight} onChange={(e) => setFreight(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm" />
+              <label className="block font-mono text-[10px] uppercase tracking-wider text-muted">Freight (₹)</label>
+              <input type="number" value={freight} onChange={(e) => setFreight(e.target.value)} className="mt-1 w-full border border-border bg-background px-2.5 py-1.5 font-mono text-xs" />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-600">Installation (₹)</label>
-              <input type="number" value={installation} onChange={(e) => setInstallation(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm" />
+              <label className="block font-mono text-[10px] uppercase tracking-wider text-muted">Installation (₹)</label>
+              <input type="number" value={installation} onChange={(e) => setInstallation(e.target.value)} className="mt-1 w-full border border-border bg-background px-2.5 py-1.5 font-mono text-xs" />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-600">GST %</label>
-              <input type="number" value={gstPercent} onChange={(e) => setGstPercent(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm" />
+              <label className="block font-mono text-[10px] uppercase tracking-wider text-muted">GST %</label>
+              <input type="number" value={gstPercent} onChange={(e) => setGstPercent(e.target.value)} className="mt-1 w-full border border-border bg-background px-2.5 py-1.5 font-mono text-xs" />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-600">Advance Received (₹)</label>
-              <input type="number" value={advance} onChange={(e) => setAdvance(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm" />
+              <label className="block font-mono text-[10px] uppercase tracking-wider text-muted">Advance (₹)</label>
+              <input type="number" value={advance} onChange={(e) => setAdvance(e.target.value)} className="mt-1 w-full border border-border bg-background px-2.5 py-1.5 font-mono text-xs" />
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-4 border-t pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-4 border-t border-border pt-4">
             <button
               type="button"
               onClick={() => setItems([...items, { product_name: "", hsn_code: "", quantity: 1, unit: "pcs", rate: 0 }])}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              className="inline-flex items-center gap-1.5 border border-border bg-background px-3 py-1.5 font-mono text-[11px] font-medium text-foreground hover:border-foreground"
             >
-              <Plus className="h-4 w-4" /> Add Product
+              <Plus className="h-3.5 w-3.5" /> ADD PRODUCT
             </button>
-            <div className="flex flex-wrap items-center gap-4 text-sm">
-              <span>Grand Total: <strong className="text-indigo-700">{formatINR(grandTotal)}</strong></span>
-              <span>Balance Due: <strong className="text-emerald-700">{formatINR(balanceDue)}</strong></span>
+            <div className="flex flex-wrap items-center gap-4 font-mono text-xs">
+              <span>TOTAL: <strong className="text-foreground">{formatINR(grandTotal)}</strong></span>
+              <span>DUE: <strong className="text-accent">{formatINR(balanceDue)}</strong></span>
               <button
                 type="submit"
                 disabled={saving}
-                className="rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                className="bg-foreground px-5 py-2 font-mono text-xs font-medium text-surface transition-colors hover:bg-accent disabled:opacity-50"
               >
-                {saving ? "Saving..." : "Save Proforma Invoice"}
+                {saving ? "SAVING..." : "SAVE PROFORMA INVOICE"}
               </button>
             </div>
           </div>
         </form>
       </div>
 
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div className="flex items-center justify-between">
-          <h3 className="text-base font-bold text-slate-900">Proforma Invoices ({pis.length})</h3>
-          <button onClick={() => window.print()} className="no-print inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
-            <Printer className="h-4 w-4" /> Print List
+      <div className="border border-border bg-surface p-5">
+        <div className="flex items-center justify-between border-b border-border pb-3">
+          <h3 className="text-base font-semibold text-foreground">Proforma Invoices ({pis.length})</h3>
+          <button onClick={() => window.print()} className="no-print inline-flex items-center gap-1.5 border border-border bg-background px-3 py-1.5 font-mono text-[11px] text-muted hover:border-foreground hover:text-foreground">
+            <Printer className="h-3.5 w-3.5" /> PRINT
           </button>
         </div>
         <div className="mt-4 overflow-x-auto">
           <table className="w-full text-left text-sm">
-            <thead className="border-b bg-slate-50 text-xs uppercase text-slate-600">
+            <thead className="border-b border-border bg-background font-mono text-[10px] uppercase tracking-wider text-muted">
               <tr>
                 <th className="px-3 py-2">PI #</th>
                 <th className="px-3 py-2">Date</th>
@@ -254,19 +242,19 @@ export default function ProformaInvoicesTab({ boms = [] }) {
                 <th className="px-3 py-2 no-print"></th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-border">
               {pis.map((pi) => (
-                <tr key={pi.id} className="hover:bg-slate-50">
-                  <td className="px-3 py-2.5 font-semibold text-slate-900">{pi.pi_number}</td>
-                  <td className="px-3 py-2.5 text-slate-600">{pi.pi_date}</td>
+                <tr key={pi.id} className="hover:bg-background">
+                  <td className="px-3 py-2.5 font-mono text-xs font-semibold text-foreground">{pi.pi_number}</td>
+                  <td className="px-3 py-2.5 font-mono text-xs text-muted">{pi.pi_date}</td>
                   <td className="px-3 py-2.5 font-medium">{pi.customer_name}</td>
-                  <td className="px-3 py-2.5 text-xs text-slate-600">
+                  <td className="px-3 py-2.5 text-xs text-muted">
                     {pi.items.map((i) => `${i.product_name} (${i.quantity} ${i.unit})`).join(", ")}
                   </td>
-                  <td className="px-3 py-2.5 text-right font-semibold">{formatINR(pi.grand_total)}</td>
-                  <td className="px-3 py-2.5 text-right font-semibold text-emerald-700">{formatINR(pi.balance_due)}</td>
+                  <td className="px-3 py-2.5 text-right font-mono text-xs font-semibold">{formatINR(pi.grand_total)}</td>
+                  <td className="px-3 py-2.5 text-right font-mono text-xs font-semibold text-accent">{formatINR(pi.balance_due)}</td>
                   <td className="px-3 py-2.5 text-right no-print">
-                    <button onClick={() => handleDelete(pi.id)} className="text-slate-400 hover:text-rose-600">
+                    <button onClick={() => handleDelete(pi.id)} className="text-muted hover:text-accent">
                       <Trash2 className="h-4 w-4" />
                     </button>
                   </td>
@@ -274,7 +262,7 @@ export default function ProformaInvoicesTab({ boms = [] }) {
               ))}
               {!pis.length && (
                 <tr>
-                  <td colSpan={7} className="py-6 text-center text-slate-500">No Proforma Invoices yet.</td>
+                  <td colSpan={7} className="py-8 text-center font-mono text-xs text-muted">No Proforma Invoices yet.</td>
                 </tr>
               )}
             </tbody>

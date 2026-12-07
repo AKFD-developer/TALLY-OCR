@@ -16,8 +16,6 @@ export default function StockTab({ onStockChanged }) {
   const [adjQty, setAdjQty] = useState(1);
   const [adjUnit, setAdjUnit] = useState("pcs");
   const [adjRate, setAdjRate] = useState(0);
-  const [adjGroup, setAdjGroup] = useState("STORE");
-  const [adjNotes, setAdjNotes] = useState("");
 
   async function loadStock() {
     const [stRes, mvRes] = await Promise.all([
@@ -58,14 +56,11 @@ export default function StockTab({ onStockChanged }) {
           quantity: Number(adjQty),
           unit: adjUnit,
           rate: Number(adjRate || 0),
-          tally_parent: adjGroup,
-          notes: adjNotes,
         }),
       });
       setAdjName("");
       setAdjQty(1);
       setAdjRate(0);
-      setAdjNotes("");
       await loadStock();
       onStockChanged?.();
     } catch (err) {
@@ -75,34 +70,27 @@ export default function StockTab({ onStockChanged }) {
 
   return (
     <div className="space-y-6">
-      {/* Quick Stock Adjustment */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="border border-border bg-surface p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
           <div>
-            <h3 className="text-base font-bold text-slate-900">Stock Maintenance & Tally Sync</h3>
-            <p className="text-xs text-slate-500">Total Filtered Stock Valuation: <strong className="text-slate-900">{formatINR(totalValue)}</strong></p>
+            <span className="font-mono text-[10px] uppercase tracking-wider text-accent">Inventory</span>
+            <h3 className="text-base font-semibold tracking-tight text-foreground">Stock Maintenance &amp; Tally Sync</h3>
+            <p className="font-mono text-xs text-muted">Total Valuation: <strong className="text-foreground">{formatINR(totalValue)}</strong></p>
           </div>
           <button
             onClick={handleSyncTally}
             disabled={syncing}
-            className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 bg-foreground px-4 py-2 font-mono text-xs font-medium text-surface transition-colors hover:bg-accent disabled:opacity-50"
           >
-            <RefreshCw className={`h-4 w-4 ${syncing ? "animate-spin" : ""}`} />
-            {syncing ? "Syncing Tally Stock..." : "Sync Stock from Tally"}
+            <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
+            {syncing ? "SYNCING..." : "SYNC STOCK FROM TALLY"}
           </button>
         </div>
 
-        <form onSubmit={handleAdjust} className="mt-4 grid grid-cols-1 gap-3 border-t pt-4 sm:grid-cols-6">
+        <form onSubmit={handleAdjust} className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-6">
           <div className="sm:col-span-2">
-            <label className="block text-xs font-semibold text-slate-600">Item Name</label>
-            <input
-              list="stock-adj-list"
-              value={adjName}
-              onChange={(e) => setAdjName(e.target.value)}
-              required
-              placeholder="Existing or new item..."
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            />
+            <label className="block font-mono text-[10px] uppercase tracking-wider text-muted">Item Name</label>
+            <input list="stock-adj-list" value={adjName} onChange={(e) => setAdjName(e.target.value)} required placeholder="Existing or new item..." className="mt-1 w-full border border-border bg-background px-3 py-2 text-sm focus:border-foreground focus:outline-none" />
             <datalist id="stock-adj-list">
               {items.map((i) => (
                 <option key={i.id} value={i.name} />
@@ -110,50 +98,44 @@ export default function StockTab({ onStockChanged }) {
             </datalist>
           </div>
           <div>
-            <label className="block text-xs font-semibold text-slate-600">Action</label>
-            <select value={adjType} onChange={(e) => setAdjType(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-2 text-sm">
-              <option value="IN">Stock IN (+)</option>
-              <option value="OUT">Issue / OUT (-)</option>
-              <option value="ADJUST">Set Exact Qty</option>
+            <label className="block font-mono text-[10px] uppercase tracking-wider text-muted">Action</label>
+            <select value={adjType} onChange={(e) => setAdjType(e.target.value)} className="mt-1 w-full border border-border bg-background px-2.5 py-2 font-mono text-xs">
+              <option value="IN">STOCK IN (+)</option>
+              <option value="OUT">ISSUE (-)</option>
+              <option value="ADJUST">SET EXACT</option>
             </select>
           </div>
           <div>
-            <label className="block text-xs font-semibold text-slate-600">Qty & Unit</label>
+            <label className="block font-mono text-[10px] uppercase tracking-wider text-muted">Qty &amp; Unit</label>
             <div className="mt-1 flex gap-1">
-              <input type="number" step="any" value={adjQty} onChange={(e) => setAdjQty(e.target.value)} required className="w-20 rounded-lg border border-slate-300 px-2 py-2 text-sm" />
-              <input value={adjUnit} onChange={(e) => setAdjUnit(e.target.value)} className="w-16 rounded-lg border border-slate-300 px-2 py-2 text-sm" />
+              <input type="number" step="any" value={adjQty} onChange={(e) => setAdjQty(e.target.value)} required className="w-20 border border-border bg-background px-2 py-2 font-mono text-xs" />
+              <input value={adjUnit} onChange={(e) => setAdjUnit(e.target.value)} className="w-16 border border-border bg-background px-2 py-2 font-mono text-xs" />
             </div>
           </div>
           <div>
-            <label className="block text-xs font-semibold text-slate-600">Rate (₹)</label>
-            <input type="number" step="any" value={adjRate} onChange={(e) => setAdjRate(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-2 text-sm" />
+            <label className="block font-mono text-[10px] uppercase tracking-wider text-muted">Rate (₹)</label>
+            <input type="number" step="any" value={adjRate} onChange={(e) => setAdjRate(e.target.value)} className="mt-1 w-full border border-border bg-background px-2.5 py-2 font-mono text-xs" />
           </div>
           <div className="flex items-end">
-            <button type="submit" className="w-full inline-flex items-center justify-center gap-1 rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white hover:bg-indigo-700">
-              <ArrowDownUp className="h-4 w-4" /> Update Stock
+            <button type="submit" className="w-full inline-flex items-center justify-center gap-1.5 bg-foreground px-3 py-2 font-mono text-xs font-medium text-surface transition-colors hover:bg-accent">
+              <ArrowDownUp className="h-3.5 w-3.5" /> UPDATE
             </button>
           </div>
         </form>
       </div>
 
-      {/* Inventory Table */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+      <div className="border border-border bg-surface p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="relative flex-1 min-w-[220px]">
-            <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-            <input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search stock items..."
-              className="w-full rounded-lg border border-slate-300 pl-9 pr-3 py-2 text-sm"
-            />
+            <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted" />
+            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search stock items..." className="w-full border border-border bg-background pl-9 pr-3 py-2 text-sm focus:border-foreground focus:outline-none" />
           </div>
           <div className="flex gap-1.5">
             {["all", "store", "wood", "parts", "finished"].map((g) => (
               <button
                 key={g}
                 onClick={() => setGroup(g)}
-                className={`rounded-lg px-3 py-1.5 text-xs font-semibold capitalize ${group === g ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-700"}`}
+                className={`px-3 py-1.5 font-mono text-[11px] uppercase ${group === g ? "bg-foreground text-surface" : "border border-border bg-background text-muted hover:text-foreground"}`}
               >
                 {g}
               </button>
@@ -163,7 +145,7 @@ export default function StockTab({ onStockChanged }) {
 
         <div className="mt-4 overflow-x-auto max-h-[420px]">
           <table className="w-full text-left text-sm">
-            <thead className="sticky top-0 bg-slate-50 text-xs uppercase text-slate-600">
+            <thead className="sticky top-0 border-b border-border bg-background font-mono text-[10px] uppercase tracking-wider text-muted">
               <tr>
                 <th className="px-3 py-2">Item Name</th>
                 <th className="px-3 py-2">Group</th>
@@ -173,20 +155,20 @@ export default function StockTab({ onStockChanged }) {
                 <th className="px-3 py-2">Rate Source</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-border">
               {items.map((it) => (
-                <tr key={it.id} className="hover:bg-slate-50">
-                  <td className="px-3 py-2 font-medium text-slate-900">{it.name}</td>
-                  <td className="px-3 py-2 text-xs text-slate-600">{it.tally_parent}</td>
-                  <td className="px-3 py-2 text-right font-semibold">{it.stock_quantity} {it.unit}</td>
-                  <td className="px-3 py-2 text-right">{formatINR(it.valuation_rate)}</td>
-                  <td className="px-3 py-2 text-right font-semibold text-slate-900">{formatINR(it.total_value)}</td>
-                  <td className="px-3 py-2 text-xs text-slate-500">{it.rate_source}</td>
+                <tr key={it.id} className="hover:bg-background">
+                  <td className="px-3 py-2 font-medium text-foreground">{it.name}</td>
+                  <td className="px-3 py-2 font-mono text-[11px] text-muted">{it.tally_parent}</td>
+                  <td className="px-3 py-2 text-right font-mono text-xs font-semibold">{it.stock_quantity} {it.unit}</td>
+                  <td className="px-3 py-2 text-right font-mono text-xs">{formatINR(it.valuation_rate)}</td>
+                  <td className="px-3 py-2 text-right font-mono text-xs font-semibold text-foreground">{formatINR(it.total_value)}</td>
+                  <td className="px-3 py-2 font-mono text-[11px] text-muted">{it.rate_source}</td>
                 </tr>
               ))}
               {!items.length && (
                 <tr>
-                  <td colSpan={6} className="py-6 text-center text-slate-500">No stock items found. Click "Sync Stock from Tally" or add items above.</td>
+                  <td colSpan={6} className="py-8 text-center font-mono text-xs text-muted">No stock items found.</td>
                 </tr>
               )}
             </tbody>
@@ -194,13 +176,12 @@ export default function StockTab({ onStockChanged }) {
         </div>
       </div>
 
-      {/* Recent Movements */}
       {movements.length > 0 && (
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <h4 className="text-sm font-bold text-slate-900">Recent Stock Movements</h4>
+        <div className="border border-border bg-surface p-5">
+          <h4 className="font-mono text-xs uppercase tracking-wider text-foreground">Recent Stock Movements</h4>
           <div className="mt-3 overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 uppercase text-slate-500">
+            <table className="w-full text-left font-mono text-xs">
+              <thead className="border-b border-border bg-background text-[10px] uppercase text-muted">
                 <tr>
                   <th className="px-3 py-2">Type</th>
                   <th className="px-3 py-2">Item</th>
@@ -209,14 +190,14 @@ export default function StockTab({ onStockChanged }) {
                   <th className="px-3 py-2">Notes</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-border">
                 {movements.slice(0, 12).map((m) => (
                   <tr key={m.id}>
                     <td className="px-3 py-1.5 font-semibold">{m.movement_type}</td>
-                    <td className="px-3 py-1.5">{m.item_name}</td>
+                    <td className="px-3 py-1.5 font-sans">{m.item_name}</td>
                     <td className="px-3 py-1.5 text-right">{m.quantity} {m.unit}</td>
-                    <td className="px-3 py-1.5 text-slate-500">{m.reference_type} {m.reference_no}</td>
-                    <td className="px-3 py-1.5 text-slate-500">{m.notes}</td>
+                    <td className="px-3 py-1.5 text-muted">{m.reference_type} {m.reference_no}</td>
+                    <td className="px-3 py-1.5 font-sans text-muted">{m.notes}</td>
                   </tr>
                 ))}
               </tbody>

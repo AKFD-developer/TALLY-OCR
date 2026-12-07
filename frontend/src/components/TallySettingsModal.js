@@ -70,19 +70,22 @@ export default function TallySettingsModal({ open, onClose, onSaved }) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-      <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl">
-        <div className="flex items-center justify-between border-b pb-3">
-          <h2 className="text-lg font-bold text-slate-900">Tally Prime & OCR Connection</h2>
-          <button onClick={onClose} className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700">
-            <X className="h-5 w-5" />
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/40 p-4 backdrop-blur-xs">
+      <div className="w-full max-w-lg border border-foreground bg-surface p-6 shadow-xl">
+        <div className="flex items-center justify-between border-b border-border pb-3">
+          <div>
+            <span className="font-mono text-[10px] uppercase tracking-wider text-accent">Connection</span>
+            <h2 className="text-base font-semibold tracking-tight text-foreground">Tally Prime &amp; OCR Settings</h2>
+          </div>
+          <button onClick={onClose} className="border border-border p-1.5 text-muted hover:border-foreground hover:text-foreground">
+            <X className="h-4 w-4" />
           </button>
         </div>
 
         <form onSubmit={handleSave} className="mt-4 space-y-4">
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-600">
-              Tally XML Gateway URL (Local Port 9000 or Public Link)
+            <label className="block font-mono text-[10px] uppercase tracking-wider text-muted">
+              Tally XML Gateway URL (Local :9000 or Public Link)
             </label>
             <input
               type="text"
@@ -90,29 +93,29 @@ export default function TallySettingsModal({ open, onClose, onSaved }) {
               value={tallyUrl}
               onChange={(e) => setTallyUrl(e.target.value)}
               placeholder="http://127.0.0.1:9000 or https://tally.yourdomain.com"
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+              className="mt-1.5 w-full border border-border bg-background px-3 py-2 font-mono text-xs text-foreground focus:border-foreground focus:outline-none"
             />
-            <div className="mt-1.5 flex flex-wrap gap-2">
+            <div className="mt-2 flex flex-wrap gap-2">
               <button
                 type="button"
                 onClick={() => setTallyUrl("http://127.0.0.1:9000")}
-                className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-200"
+                className="inline-flex items-center gap-1.5 border border-border bg-background px-2.5 py-1 font-mono text-[11px] text-muted hover:border-foreground hover:text-foreground"
               >
-                <Server className="h-3 w-3" /> Local Server (127.0.0.1:9000)
+                <Server className="h-3 w-3" /> Local (127.0.0.1:9000)
               </button>
               <button
                 type="button"
                 onClick={() => setTallyUrl("https://")}
-                className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-100"
+                className="inline-flex items-center gap-1.5 border border-accent/40 bg-accent/5 px-2.5 py-1 font-mono text-[11px] text-accent hover:bg-accent/10"
               >
-                <Globe className="h-3 w-3" /> Public Tunnel Link
+                <Globe className="h-3 w-3" /> Public Tunnel URL
               </button>
             </div>
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-600">
+              <label className="block font-mono text-[10px] uppercase tracking-wider text-muted">
                 Tally Company Name
               </label>
               <input
@@ -120,11 +123,11 @@ export default function TallySettingsModal({ open, onClose, onSaved }) {
                 required
                 value={tallyCompany}
                 onChange={(e) => setTallyCompany(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                className="mt-1.5 w-full border border-border bg-background px-3 py-2 text-sm text-foreground focus:border-foreground focus:outline-none"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-600">
+              <label className="block font-mono text-[10px] uppercase tracking-wider text-muted">
                 Purchase Ledger Name
               </label>
               <input
@@ -132,60 +135,68 @@ export default function TallySettingsModal({ open, onClose, onSaved }) {
                 required
                 value={purchaseLedger}
                 onChange={(e) => setPurchaseLedger(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                className="mt-1.5 w-full border border-border bg-background px-3 py-2 text-sm text-foreground focus:border-foreground focus:outline-none"
               />
             </div>
           </div>
 
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-600">
-              Gemini API Key (for AI Invoice OCR) {hasGeminiKey ? <span className="text-emerald-600">(Configured)</span> : ""}
+            <label className="block font-mono text-[10px] uppercase tracking-wider text-muted">
+              Gemini API Key (AI OCR) {hasGeminiKey ? <span className="text-emerald-700">[CONFIGURED]</span> : ""}
             </label>
             <input
               type="password"
               value={geminiKey}
               onChange={(e) => setGeminiKey(e.target.value)}
-              placeholder={hasGeminiKey ? "Leave blank to keep existing key" : "AIza... (optional, enables image/PDF AI OCR)"}
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+              placeholder={hasGeminiKey ? "Leave blank to keep existing key" : "AIza... (optional)"}
+              className="mt-1.5 w-full border border-border bg-background px-3 py-2 font-mono text-xs text-foreground focus:border-foreground focus:outline-none"
             />
           </div>
 
           {testResult && (
             <div
-              className={`flex items-start gap-2 rounded-lg p-3 text-xs ${
-                testResult.connected ? "bg-emerald-50 text-emerald-800" : "bg-rose-50 text-rose-800"
+              className={`flex items-start gap-2 border p-3 text-xs ${
+                testResult.connected
+                  ? "border-emerald-300 bg-emerald-50 text-emerald-900"
+                  : "border-accent/40 bg-accent/5 text-foreground"
               }`}
             >
-              {testResult.connected ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" /> : <XCircle className="mt-0.5 h-4 w-4 shrink-0" />}
+              {testResult.connected ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" /> : <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-accent" />}
               <div>
-                <div className="font-semibold">{testResult.connected ? "Connected to Tally Prime!" : "Connection Failed"}</div>
-                <div>{testResult.status}</div>
+                <div className="font-mono text-[11px] font-semibold uppercase">
+                  {testResult.connected ? "Connected to Tally Prime" : "Connection Failed"}
+                </div>
+                <div className="mt-0.5 font-mono text-[11px] text-muted">{testResult.status}</div>
                 {testResult.companies?.length > 0 && (
-                  <div className="mt-1">Companies found: {testResult.companies.join(", ")}</div>
+                  <div className="mt-1 font-mono text-[11px]">Companies: {testResult.companies.join(", ")}</div>
                 )}
               </div>
             </div>
           )}
 
-          <div className="flex items-center justify-between border-t pt-4">
+          <div className="flex items-center justify-between border-t border-border pt-4">
             <button
               type="button"
               onClick={handleTest}
               disabled={testing}
-              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              className="border border-border bg-surface px-3 py-2 font-mono text-xs font-medium text-foreground hover:border-foreground disabled:opacity-50"
             >
-              {testing ? "Testing..." : "Test Tally Connection"}
+              {testing ? "TESTING..." : "TEST CONNECTION"}
             </button>
             <div className="flex gap-2">
-              <button type="button" onClick={onClose} className="rounded-lg px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100">
-                Cancel
+              <button
+                type="button"
+                onClick={onClose}
+                className="border border-border bg-background px-3 py-2 font-mono text-xs text-muted hover:border-foreground hover:text-foreground"
+              >
+                CANCEL
               </button>
               <button
                 type="submit"
                 disabled={saving}
-                className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                className="bg-foreground px-4 py-2 font-mono text-xs font-medium text-surface transition-colors hover:bg-accent disabled:opacity-50"
               >
-                {saving ? "Saving..." : "Save Settings"}
+                {saving ? "SAVING..." : "SAVE SETTINGS"}
               </button>
             </div>
           </div>

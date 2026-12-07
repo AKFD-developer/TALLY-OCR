@@ -1,14 +1,27 @@
+import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 
+const geistSans = Geist({
+  variable: "--font-geist-sans",
+  subsets: ["latin"],
+});
+
+const geistMono = Geist_Mono({
+  variable: "--font-geist-mono",
+  subsets: ["latin"],
+});
+
 export const metadata = {
-  title: "AKFD Tally ERP Suite",
-  description: "Easy Tally Prime integration for PO, PI, Stock, BOM, Costing, and OCR Invoices",
+  title: "AKFD Tally ERP — Live Tally, PO, PI, Stock, Costing & OCR",
+  description: "Standalone Tally Prime ERP & OCR Invoice Suite",
 };
 
 export default function RootLayout({ children }) {
   return (
-    <html lang="en">
-      <body className="antialiased">{children}</body>
+    <html lang="en" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
+      <body className="min-h-full flex flex-col bg-background text-foreground bg-swiss-grid">
+        {children}
+      </body>
     </html>
   );
 }

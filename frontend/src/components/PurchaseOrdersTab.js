@@ -7,7 +7,7 @@ export default function PurchaseOrdersTab({ stockItems }) {
   const [pos, setPos] = useState([]);
   const [tallyPos, setTallyPos] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
-  const [viewMode, setViewMode] = useState("local"); // local | tally
+  const [viewMode, setViewMode] = useState("local");
   const [loading, setLoading] = useState(false);
   const [creating, setCreating] = useState(false);
 
@@ -134,37 +134,31 @@ export default function PurchaseOrdersTab({ stockItems }) {
 
   return (
     <div className="space-y-6">
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h3 className="text-base font-bold text-slate-900">Create Purchase Order (PO)</h3>
+      <div className="border border-border bg-surface p-5">
+        <div className="border-b border-border pb-3">
+          <span className="font-mono text-[10px] uppercase tracking-wider text-accent">Procurement</span>
+          <h3 className="text-base font-semibold tracking-tight text-foreground">Create Purchase Order (PO)</h3>
+        </div>
+
         <form onSubmit={handleCreatePO} className="mt-4 space-y-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
             <div>
-              <label className="block text-xs font-semibold text-slate-600">PO Number</label>
-              <input
-                value={poNumber}
-                onChange={(e) => setPoNumber(e.target.value)}
-                required
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
+              <label className="block font-mono text-[10px] uppercase tracking-wider text-muted">PO Number</label>
+              <input value={poNumber} onChange={(e) => setPoNumber(e.target.value)} required className="mt-1 w-full border border-border bg-background px-3 py-2 font-mono text-xs focus:border-foreground focus:outline-none" />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-600">PO Date</label>
-              <input
-                type="date"
-                value={poDate}
-                onChange={(e) => setPoDate(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
+              <label className="block font-mono text-[10px] uppercase tracking-wider text-muted">PO Date</label>
+              <input type="date" value={poDate} onChange={(e) => setPoDate(e.target.value)} className="mt-1 w-full border border-border bg-background px-3 py-2 font-mono text-xs focus:border-foreground focus:outline-none" />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-600">Supplier (Tally Ledger)</label>
+              <label className="block font-mono text-[10px] uppercase tracking-wider text-muted">Supplier (Tally Ledger)</label>
               <input
                 list="tally-suppliers-list"
                 value={supplierName}
                 onChange={(e) => handleSupplierPick(e.target.value)}
                 required
                 placeholder="Search or enter supplier..."
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="mt-1 w-full border border-border bg-background px-3 py-2 text-sm focus:border-foreground focus:outline-none"
               />
               <datalist id="tally-suppliers-list">
                 {suppliers.map((s) => (
@@ -173,19 +167,14 @@ export default function PurchaseOrdersTab({ stockItems }) {
               </datalist>
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-600">Supplier GSTIN</label>
-              <input
-                value={supplierGst}
-                onChange={(e) => setSupplierGst(e.target.value)}
-                placeholder="Optional"
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
+              <label className="block font-mono text-[10px] uppercase tracking-wider text-muted">Supplier GSTIN</label>
+              <input value={supplierGst} onChange={(e) => setSupplierGst(e.target.value)} placeholder="Optional" className="mt-1 w-full border border-border bg-background px-3 py-2 font-mono text-xs focus:border-foreground focus:outline-none" />
             </div>
           </div>
 
-          <div className="overflow-x-auto rounded-xl border border-slate-200">
+          <div className="overflow-x-auto border border-border">
             <table className="w-full text-left text-sm">
-              <thead className="bg-slate-50 text-xs font-semibold uppercase text-slate-600">
+              <thead className="border-b border-border bg-background font-mono text-[10px] uppercase tracking-wider text-muted">
                 <tr>
                   <th className="px-3 py-2">Item (Stock / Tally)</th>
                   <th className="px-3 py-2 w-24">Qty</th>
@@ -195,7 +184,7 @@ export default function PurchaseOrdersTab({ stockItems }) {
                   <th className="px-3 py-2 w-10"></th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-border">
                 {items.map((it, idx) => (
                   <tr key={idx}>
                     <td className="p-2">
@@ -204,44 +193,24 @@ export default function PurchaseOrdersTab({ stockItems }) {
                         value={it.item_name}
                         onChange={(e) => updateItem(idx, "item_name", e.target.value)}
                         placeholder="Select or type item..."
-                        className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-sm"
+                        className="w-full border border-border bg-background px-2.5 py-1.5 text-sm focus:border-foreground focus:outline-none"
                       />
                     </td>
                     <td className="p-2">
-                      <input
-                        type="number"
-                        step="any"
-                        value={it.quantity}
-                        onChange={(e) => updateItem(idx, "quantity", e.target.value)}
-                        className="w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm"
-                      />
+                      <input type="number" step="any" value={it.quantity} onChange={(e) => updateItem(idx, "quantity", e.target.value)} className="w-full border border-border bg-background px-2 py-1.5 font-mono text-xs focus:border-foreground focus:outline-none" />
                     </td>
                     <td className="p-2">
-                      <input
-                        value={it.unit}
-                        onChange={(e) => updateItem(idx, "unit", e.target.value)}
-                        className="w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm"
-                      />
+                      <input value={it.unit} onChange={(e) => updateItem(idx, "unit", e.target.value)} className="w-full border border-border bg-background px-2 py-1.5 font-mono text-xs focus:border-foreground focus:outline-none" />
                     </td>
                     <td className="p-2">
-                      <input
-                        type="number"
-                        step="any"
-                        value={it.rate}
-                        onChange={(e) => updateItem(idx, "rate", e.target.value)}
-                        className="w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm"
-                      />
+                      <input type="number" step="any" value={it.rate} onChange={(e) => updateItem(idx, "rate", e.target.value)} className="w-full border border-border bg-background px-2 py-1.5 font-mono text-xs focus:border-foreground focus:outline-none" />
                     </td>
-                    <td className="p-2 text-right font-medium text-slate-800">
+                    <td className="p-2 text-right font-mono text-xs font-semibold text-foreground">
                       {formatINR(Number(it.quantity || 0) * Number(it.rate || 0))}
                     </td>
                     <td className="p-2 text-center">
                       {items.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => setItems(items.filter((_, i) => i !== idx))}
-                          className="text-rose-500 hover:text-rose-700"
-                        >
+                        <button type="button" onClick={() => setItems(items.filter((_, i) => i !== idx))} className="text-muted hover:text-accent">
                           <Trash2 className="h-4 w-4" />
                         </button>
                       )}
@@ -261,54 +230,43 @@ export default function PurchaseOrdersTab({ stockItems }) {
             <button
               type="button"
               onClick={addItemRow}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              className="inline-flex items-center gap-1.5 border border-border bg-background px-3 py-1.5 font-mono text-[11px] font-medium text-foreground hover:border-foreground"
             >
-              <Plus className="h-4 w-4" /> Add Item
+              <Plus className="h-3.5 w-3.5" /> ADD ITEM
             </button>
 
-            <div className="flex flex-wrap items-center gap-4 text-sm">
+            <div className="flex flex-wrap items-center gap-4 font-mono text-xs">
               <div className="flex items-center gap-2">
-                <span className="text-xs font-semibold text-slate-600">GST %</span>
-                <input
-                  type="number"
-                  value={gstPercent}
-                  onChange={(e) => setGstPercent(e.target.value)}
-                  className="w-16 rounded-md border border-slate-300 px-2 py-1 text-sm"
-                />
+                <span className="text-muted">GST %</span>
+                <input type="number" value={gstPercent} onChange={(e) => setGstPercent(e.target.value)} className="w-16 border border-border bg-background px-2 py-1 text-xs" />
               </div>
-              <div className="text-slate-600">Subtotal: <span className="font-semibold text-slate-900">{formatINR(subtotal)}</span></div>
-              <div className="text-slate-600">Grand Total: <span className="font-bold text-indigo-700">{formatINR(grandTotal)}</span></div>
+              <div className="text-muted">SUBTOTAL: <span className="font-semibold text-foreground">{formatINR(subtotal)}</span></div>
+              <div className="text-muted">TOTAL: <span className="font-semibold text-accent">{formatINR(grandTotal)}</span></div>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-4 border-t pt-4">
-            <label className="inline-flex items-center gap-2 text-sm font-medium text-slate-700">
-              <input
-                type="checkbox"
-                checked={pushToTally}
-                onChange={(e) => setPushToTally(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-300 text-indigo-600"
-              />
+          <div className="flex flex-wrap items-center justify-between gap-4 border-t border-border pt-4">
+            <label className="inline-flex items-center gap-2 font-mono text-xs text-foreground">
+              <input type="checkbox" checked={pushToTally} onChange={(e) => setPushToTally(e.target.checked)} className="h-4 w-4 accent-foreground" />
               Push Purchase Order directly to Tally Prime
             </label>
             <button
               type="submit"
               disabled={creating}
-              className="rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50"
+              className="bg-foreground px-5 py-2 font-mono text-xs font-medium text-surface transition-colors hover:bg-accent disabled:opacity-50"
             >
-              {creating ? "Creating PO..." : "Save Purchase Order"}
+              {creating ? "CREATING PO..." : "SAVE PURCHASE ORDER"}
             </button>
           </div>
         </form>
       </div>
 
-      {/* PO List */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="border border-border bg-surface p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
           <div className="flex gap-2">
             <button
               onClick={() => setViewMode("local")}
-              className={`rounded-lg px-3 py-1.5 text-sm font-semibold ${viewMode === "local" ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-700"}`}
+              className={`px-3 py-1.5 font-mono text-xs uppercase ${viewMode === "local" ? "bg-foreground text-surface" : "border border-border bg-background text-muted hover:text-foreground"}`}
             >
               App POs ({pos.length})
             </button>
@@ -317,23 +275,23 @@ export default function PurchaseOrdersTab({ stockItems }) {
                 setViewMode("tally");
                 loadTallyPos();
               }}
-              className={`rounded-lg px-3 py-1.5 text-sm font-semibold ${viewMode === "tally" ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-700"}`}
+              className={`px-3 py-1.5 font-mono text-xs uppercase ${viewMode === "tally" ? "bg-foreground text-surface" : "border border-border bg-background text-muted hover:text-foreground"}`}
             >
               Live Tally POs
             </button>
           </div>
           <button
             onClick={viewMode === "local" ? loadData : loadTallyPos}
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            className="inline-flex items-center gap-1.5 border border-border bg-background px-3 py-1.5 font-mono text-[11px] text-muted hover:border-foreground hover:text-foreground"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} /> Refresh
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin text-accent" : ""}`} /> REFRESH
           </button>
         </div>
 
         <div className="mt-4 overflow-x-auto">
           {viewMode === "local" ? (
             <table className="w-full text-left text-sm">
-              <thead className="border-b bg-slate-50 text-xs uppercase text-slate-600">
+              <thead className="border-b border-border bg-background font-mono text-[10px] uppercase tracking-wider text-muted">
                 <tr>
                   <th className="px-3 py-2">PO #</th>
                   <th className="px-3 py-2">Date</th>
@@ -345,38 +303,38 @@ export default function PurchaseOrdersTab({ stockItems }) {
                   <th className="px-3 py-2"></th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-border">
                 {pos.map((po) => (
-                  <tr key={po.id} className="hover:bg-slate-50">
-                    <td className="px-3 py-2.5 font-semibold text-slate-900">{po.po_number}</td>
-                    <td className="px-3 py-2.5 text-slate-600">{po.po_date}</td>
-                    <td className="px-3 py-2.5 font-medium text-slate-800">{po.supplier_name}</td>
-                    <td className="px-3 py-2.5 text-xs text-slate-600">
+                  <tr key={po.id} className="hover:bg-background">
+                    <td className="px-3 py-2.5 font-mono text-xs font-semibold text-foreground">{po.po_number}</td>
+                    <td className="px-3 py-2.5 font-mono text-xs text-muted">{po.po_date}</td>
+                    <td className="px-3 py-2.5 font-medium text-foreground">{po.supplier_name}</td>
+                    <td className="px-3 py-2.5 text-xs text-muted">
                       {po.items.map((i) => `${i.item_name} (${i.received_quantity}/${i.quantity} ${i.unit})`).join(", ")}
                     </td>
-                    <td className="px-3 py-2.5 text-right font-semibold">{formatINR(po.grand_total)}</td>
+                    <td className="px-3 py-2.5 text-right font-mono text-xs font-semibold">{formatINR(po.grand_total)}</td>
                     <td className="px-3 py-2.5">
-                      <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
+                      <span className="border border-border bg-background px-2 py-0.5 font-mono text-[10px] uppercase text-muted">
                         {po.status}
                       </span>
                     </td>
                     <td className="px-3 py-2.5">
                       {po.tally_synced ? (
-                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
-                          <CheckCircle2 className="h-4 w-4" /> Synced
+                        <span className="inline-flex items-center gap-1 font-mono text-[11px] text-emerald-700">
+                          <CheckCircle2 className="h-3.5 w-3.5" /> SYNCED
                         </span>
                       ) : (
                         <button
                           onClick={() => handlePushToTally(po.id)}
                           title={po.tally_error || "Push to Tally"}
-                          className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-800 hover:bg-amber-100"
+                          className="inline-flex items-center gap-1 border border-accent/40 bg-accent/10 px-2 py-1 font-mono text-[10px] uppercase text-accent hover:bg-accent hover:text-surface"
                         >
-                          <Send className="h-3 w-3" /> Push
+                          <Send className="h-3 w-3" /> PUSH
                         </button>
                       )}
                     </td>
                     <td className="px-3 py-2.5 text-right">
-                      <button onClick={() => handleDelete(po.id)} className="text-slate-400 hover:text-rose-600">
+                      <button onClick={() => handleDelete(po.id)} className="text-muted hover:text-accent">
                         <Trash2 className="h-4 w-4" />
                       </button>
                     </td>
@@ -384,8 +342,8 @@ export default function PurchaseOrdersTab({ stockItems }) {
                 ))}
                 {!pos.length && (
                   <tr>
-                    <td colSpan={8} className="py-6 text-center text-slate-500">
-                      No Purchase Orders yet. Create one above.
+                    <td colSpan={8} className="py-8 text-center font-mono text-xs text-muted">
+                      No Purchase Orders yet.
                     </td>
                   </tr>
                 )}
@@ -393,7 +351,7 @@ export default function PurchaseOrdersTab({ stockItems }) {
             </table>
           ) : (
             <table className="w-full text-left text-sm">
-              <thead className="border-b bg-slate-50 text-xs uppercase text-slate-600">
+              <thead className="border-b border-border bg-background font-mono text-[10px] uppercase tracking-wider text-muted">
                 <tr>
                   <th className="px-3 py-2">PO #</th>
                   <th className="px-3 py-2">Date</th>
@@ -402,23 +360,23 @@ export default function PurchaseOrdersTab({ stockItems }) {
                   <th className="px-3 py-2 text-right">Total</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-border">
                 {tallyPos.map((po, i) => (
-                  <tr key={i}>
-                    <td className="px-3 py-2 font-semibold">{po.po_number}</td>
-                    <td className="px-3 py-2 text-slate-600">{po.po_date}</td>
+                  <tr key={i} className="hover:bg-background">
+                    <td className="px-3 py-2 font-mono text-xs font-semibold">{po.po_number}</td>
+                    <td className="px-3 py-2 font-mono text-xs text-muted">{po.po_date}</td>
                     <td className="px-3 py-2">{po.supplier_name}</td>
-                    <td className="px-3 py-2 text-xs text-slate-600">
+                    <td className="px-3 py-2 text-xs text-muted">
                       {po.items?.map((it) => `${it.item_name} (${it.quantity} ${it.unit})`).join(", ")}
                     </td>
-                    <td className="px-3 py-2 text-right font-semibold">{formatINR(po.total_amount)}</td>
+                    <td className="px-3 py-2 text-right font-mono text-xs font-semibold">{formatINR(po.total_amount)}</td>
                   </tr>
                 ))}
                 {!tallyPos.length && (
                   <tr>
-                    <td colSpan={5} className="py-6 text-center text-slate-500">
-                      <AlertCircle className="mx-auto mb-1 h-5 w-5 text-slate-400" />
-                      No Purchase Orders fetched from Tally (or Tally is offline).
+                    <td colSpan={5} className="py-8 text-center font-mono text-xs text-muted">
+                      <AlertCircle className="mx-auto mb-1.5 h-4 w-4" />
+                      No Purchase Orders fetched from Tally.
                     </td>
                   </tr>
                 )}
