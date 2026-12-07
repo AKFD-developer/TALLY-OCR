@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { AlertTriangle, Camera, CheckCircle2, FileUp, Link2, Plus, Send, Trash2 } from "lucide-react";
 import { apiFetch, formatINR } from "@/lib/api";
 import SearchableInput from "@/components/SearchableInput";
+import DocumentCropperPreview from "@/components/DocumentCropperPreview";
 import { useUiDialog } from "@/components/UiDialogProvider";
 
 export default function OcrInvoicesTab({ onChanged }) {
@@ -34,7 +35,6 @@ export default function OcrInvoicesTab({ onChanged }) {
   const [totalAmount, setTotalAmount] = useState(0);
   const [filePath, setFilePath] = useState("");
   const [croppedFilePath, setCroppedFilePath] = useState("");
-  const [previewMode, setPreviewMode] = useState("cropped");
   const [ocrSource, setOcrSource] = useState("");
   const [updateStock, setUpdateStock] = useState(true);
   const [pushToTally, setPushToTally] = useState(true);
@@ -101,7 +101,6 @@ export default function OcrInvoicesTab({ onChanged }) {
       setTotalAmount(data.total_amount || 0);
       setFilePath(data.file_path || "");
       setCroppedFilePath(data.cropped_file_path || "");
-      setPreviewMode(data.cropped_file_path ? "cropped" : "original");
       setOcrSource(data.ocr_source || "");
       if (data.suggested_po?.id) {
         setPoId(data.suggested_po.id);
@@ -328,42 +327,24 @@ export default function OcrInvoicesTab({ onChanged }) {
 
         <div className={filePath ? "mt-4 grid grid-cols-1 gap-5 lg:grid-cols-12" : "mt-4"}>
           {filePath && (
-            <div className="border border-border bg-background p-3 lg:col-span-5 flex flex-col">
-              <div className="flex items-center justify-between border-b border-border pb-2 mb-2">
-                <span className="font-mono text-[10px] uppercase tracking-wider text-accent">Bill Preview</span>
-                {croppedFilePath && (
-                  <div className="flex gap-1 font-mono text-[10px]">
-                    <button
-                      type="button"
-                      onClick={() => setPreviewMode("cropped")}
-                      className={`px-2 py-0.5 ${previewMode === "cropped" ? "bg-foreground text-surface" : "border border-border text-muted"}`}
-                    >
-                      CROPPED
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPreviewMode("original")}
-                      className={`px-2 py-0.5 ${previewMode === "original" ? "bg-foreground text-surface" : "border border-border text-muted"}`}
-                    >
-                      ORIGINAL
-                    </button>
-                  </div>
-                )}
-              </div>
-              {filePath.toLowerCase().endsWith(".pdf") ? (
-                <iframe
-                  src={`${process.env.NEXT_PUBLIC_API_URL || ""}${filePath}`}
-                  className="h-[460px] w-full border border-border bg-surface"
-                  title="Invoice PDF Preview"
-                />
-              ) : (
-                <img
-                  src={`${process.env.NEXT_PUBLIC_API_URL || ""}${previewMode === "cropped" && croppedFilePath ? croppedFilePath : filePath}`}
-                  alt="Uploaded Invoice"
-                  className="max-h-[460px] w-full object-contain border border-border bg-surface"
-                />
-              )}
-            </div>
+            <DocumentCropperPreview
+              filePath={filePath}
+              croppedFilePath={croppedFilePath}
+              onTransformed={(res, didRescan) => {
+                if (res.cropped_file_path) setCroppedFilePath(res.cropped_file_path);
+                if (didRescan) {
+                  if (res.vendor_name) setVendorName(res.vendor_name);
+                  if (res.vendor_gst) setVendorGst(res.vendor_gst);
+                  if (res.invoice_number) setInvoiceNumber(res.invoice_number);
+                  if (res.invoice_date) setInvoiceDate(res.invoice_date);
+                  if (res.subtotal) setSubtotal(res.subtotal);
+                  if (res.gst_amount) setGstAmount(res.gst_amount);
+                  if (res.total_amount) setTotalAmount(res.total_amount);
+                  if (res.items?.length) setItems(res.items.map((it) => ({ ...it, gst_percent: it.gst_percent ?? gstPercent })));
+                  if (res.ocr_source) setOcrSource(res.ocr_source);
+                }
+              }}
+            />
           )}
 
           <form onSubmit={handleSave} className={filePath ? "space-y-4 lg:col-span-7" : "space-y-4"}>

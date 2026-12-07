@@ -197,6 +197,71 @@ def auto_crop_document_image(file_path: str) -> Optional[str]:
         return None
 
 
+def _solve_perspective_coeffs(dst_pts, src_pts):
+    """
+    Solve the 8 perspective transform coefficients mapping dst_pts -> src_pts
+    using pure-Python Gaussian elimination (no numpy needed).
+    """
+    matrix = []
+    for (x, y), (u, v) in zip(dst_pts, src_pts):
+        matrix.append([x, y, 1, 0, 0, 0, -u * x, -u * y, u])
+        matrix.append([0, 0, 0, x, y, 1, -v * x, -v * y, v])
+
+    n = 8
+    for i in range(n):
+        max_row = max(range(i, n), key=lambda r: abs(matrix[r][i]))
+        matrix[i], matrix[max_row] = matrix[max_row], matrix[i]
+        pivot = matrix[i][i]
+        if abs(pivot) < 1e-12:
+            raise ValueError("Degenerate corner points")
+        for j in range(i, n + 1):
+            matrix[i][j] /= pivot
+        for r in range(n):
+            if r != i:
+                factor = matrix[r][i]
+                for j in range(i, n + 1):
+                    matrix[r][j] -= factor * matrix[i][j]
+    return tuple(matrix[i][n] for i in range(n))
+
+
+def transform_document_image(
+    file_path: str,
+    angle: int = 0,
+    corners: Optional[List[dict]] = None,
+) -> str:
+    """
+    Applies rotation (0/90/180/270) and optional 4-corner perspective warp
+    (corners normalized 0..1 as [TL, TR, BR, BL]) and saves a new cropped JPEG.
+    """
+    import math
+    import uuid
+    from PIL import Image, ImageOps
+
+    with Image.open(file_path) as raw_img:
+        img = ImageOps.exif_transpose(raw_img).convert("RGB")
+        if angle % 360 != 0:
+            img = img.rotate(-(angle % 360), expand=True)
+
+        w, h = img.size
+        if corners and len(corners) == 4:
+            src_pts = [(float(c["x"]) * w, float(c["y"]) * h) for c in corners]
+            tl, tr, br, bl = src_pts
+            width_top = math.hypot(tr[0] - tl[0], tr[1] - tl[1])
+            width_bot = math.hypot(br[0] - bl[0], br[1] - bl[1])
+            height_left = math.hypot(bl[0] - tl[0], bl[1] - tl[1])
+            height_right = math.hypot(br[0] - tr[0], br[1] - tr[1])
+            out_w = max(100, int(round(max(width_top, width_bot))))
+            out_h = max(100, int(round(max(height_left, height_right))))
+            dst_pts = [(0, 0), (out_w, 0), (out_w, out_h), (0, out_h)]
+            coeffs = _solve_perspective_coeffs(dst_pts, src_pts)
+            img = img.transform((out_w, out_h), Image.Transform.PERSPECTIVE, coeffs, Image.Resampling.BICUBIC)
+
+        src = Path(file_path)
+        out_path = src.with_name(f"cropped_{uuid.uuid4().hex[:10]}.jpg")
+        img.save(out_path, format="JPEG", quality=92)
+        return str(out_path)
+
+
 def scan_invoice_file(file_path: str) -> Dict:
     """
     Uses Gemini 2.5 Flash if GEMINI_API_KEY is configured, otherwise falls back to

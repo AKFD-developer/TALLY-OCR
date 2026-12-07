@@ -50,6 +50,7 @@ export default function HomePage() {
   const [invCount, setInvCount] = useState(0);
   const [syncingAll, setSyncingAll] = useState(false);
   const [overviewReady, setOverviewReady] = useState(false);
+  const [reorderItem, setReorderItem] = useState(null);
 
   async function refreshAll() {
     try {
@@ -270,7 +271,7 @@ export default function HomePage() {
 
         {(overviewReady || activeTab === "po") && (
           <div className={activeTab === "po" ? "" : "hidden"}>
-            <PurchaseOrdersTab stockItems={stockItems} />
+            <PurchaseOrdersTab stockItems={stockItems} prefillItem={reorderItem} />
           </div>
         )}
         {(overviewReady || activeTab === "pi") && (
@@ -280,7 +281,13 @@ export default function HomePage() {
         )}
         {(overviewReady || activeTab === "stock") && (
           <div className={activeTab === "stock" ? "" : "hidden"}>
-            <StockTab onStockChanged={refreshAll} />
+            <StockTab
+              onStockChanged={refreshAll}
+              onReorderItem={(item) => {
+                setReorderItem({ ...item });
+                setActiveTab("po");
+              }}
+            />
           </div>
         )}
         {(overviewReady || activeTab === "bom") && (

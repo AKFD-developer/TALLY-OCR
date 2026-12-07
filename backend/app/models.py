@@ -56,6 +56,7 @@ class StockItem(Base):
     category = Column(String(100), nullable=False, default="Material")
     tally_parent = Column(String(100), nullable=False, default="STORE")
     valuation_rate = Column(Float, nullable=False, default=0.0)
+    min_stock_level = Column(Float, nullable=False, default=0.0)
     rate_source = Column(String(255), nullable=True, default="Manual")
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)

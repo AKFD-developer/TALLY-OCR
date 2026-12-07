@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models import PurchaseOrder, ScannedInvoice, StockMovement
 from app.services.costing_service import update_stock_weighted_avg
-from app.services.invoice_ocr import auto_crop_document_image, scan_invoice_file
+from app.services.invoice_ocr import auto_crop_document_image, scan_invoice_file, transform_document_image
 from app.services.tally_service import push_purchase_voucher_to_tally
 
 router = APIRouter(prefix="/api/invoices", tags=["invoices-ocr"])
@@ -88,6 +88,36 @@ def serialize_invoice(inv: ScannedInvoice) -> dict:
         "tally_error": inv.tally_error,
         "created_at": inv.created_at.isoformat() if inv.created_at else None,
     }
+
+
+class ImageTransformIn(BaseModel):
+    file_path: str
+    angle: int = 0
+    corners: Optional[List[dict]] = None
+    rescan: bool = False
+
+
+@router.post("/transform-image")
+def transform_uploaded_image(payload: ImageTransformIn, db: Session = Depends(get_db)):
+    rel = payload.file_path.lstrip("/")
+    if not rel.startswith("uploads/invoices/"):
+        raise HTTPException(status_code=400, detail="Invalid file path.")
+    target_path = Path(__file__).resolve().parents[2] / rel
+    if not target_path.exists():
+        raise HTTPException(status_code=404, detail="Uploaded image not found.")
+    try:
+        out_path = transform_document_image(str(target_path), angle=payload.angle, corners=payload.corners)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Image transform failed: {e}")
+
+    out_rel = f"/uploads/invoices/{Path(out_path).name}"
+    result = {"cropped_file_path": out_rel}
+    if payload.rescan:
+        extracted = scan_invoice_file(out_path)
+        extracted["cropped_file_path"] = out_rel
+        extracted["file_path"] = payload.file_path
+        result.update(extracted)
+    return result
 
 
 @router.post("/scan")

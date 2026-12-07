@@ -44,6 +44,9 @@ def _ensure_sqlite_columns():
             ("tally_voucher_number", "VARCHAR(100)"),
             ("tally_error", "TEXT"),
         ],
+        "stock_items": [
+            ("min_stock_level", "FLOAT NOT NULL DEFAULT 0.0"),
+        ],
         "scanned_invoices": [
             ("gst_type", "VARCHAR(20) NOT NULL DEFAULT 'CGST_SGST'"),
             ("gst_percent", "FLOAT NOT NULL DEFAULT 18.0"),
