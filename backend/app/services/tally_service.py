@@ -510,6 +510,41 @@ def fetch_tally_boms(limit: int = 10000) -> List[dict]:
     return boms
 
 
+def fetch_tally_stock_groups() -> List[str]:
+    _, company_name, _, _ = get_runtime_tally_config()
+    xml_req = f"""<ENVELOPE>
+  <HEADER>
+    <VERSION>1</VERSION>
+    <TALLYREQUEST>Export</TALLYREQUEST>
+    <TYPE>Collection</TYPE>
+    <ID>SGCollection</ID>
+  </HEADER>
+  <BODY>
+    <DESC>
+      <STATICVARIABLES>
+        <SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>
+        <SVCURRENTCOMPANY>{xml_escape(company_name)}</SVCURRENTCOMPANY>
+      </STATICVARIABLES>
+      <TDL>
+        <TDLMESSAGE>
+          <COLLECTION NAME="SGCollection" ISINITIALIZE="Yes">
+            <TYPE>StockGroup</TYPE>
+            <FETCH>Name</FETCH>
+          </COLLECTION>
+        </TDLMESSAGE>
+      </TDL>
+    </DESC>
+  </BODY>
+</ENVELOPE>"""
+    raw_xml = send_tally_request(xml_req, timeout=15)
+    names = [clean_xml_text(m.group(1)) for m in re.finditer(r'<STOCKGROUP NAME="([^"]+)"', raw_xml)]
+    seen = []
+    for n in names:
+        if n and n not in seen:
+            seen.append(n)
+    return seen
+
+
 def fetch_tally_purchase_orders(limit: int = 500, force_refresh: bool = False) -> List[dict]:
     now = time.time()
     if not force_refresh and _po_cache["rows"] and (now - _po_cache["at"] < 60):
@@ -654,6 +689,36 @@ def create_tally_purchase_order(po_payload: dict) -> dict:
     remote_id = f"AKFD-PO-{po_number}-{uuid.uuid4().hex[:8]}"
     po_vch_type = settings.TALLY_PO_VOUCHER_TYPE or "Purchase Order"
 
+    extra_ledger_entries = []
+    charge_ledgers = [
+        ("Freight Charges", float(po_payload.get("freight_charges") or 0)),
+        ("Packing Charges", float(po_payload.get("packing_charges") or 0)),
+        (str(po_payload.get("other_charges_label") or "Other Charges").strip() or "Other Charges", float(po_payload.get("other_charges") or 0)),
+        ("CGST", float(po_payload.get("cgst_amount") or 0)),
+        ("SGST", float(po_payload.get("sgst_amount") or 0)),
+        ("IGST", float(po_payload.get("igst_amount") or 0)),
+    ]
+    for ledger_name, ledger_amt in charge_ledgers:
+        if ledger_amt > 0:
+            extra_ledger_entries.append(
+                f"""<LEDGERENTRIES.LIST>
+            <LEDGERNAME>{xml_escape(ledger_name)}</LEDGERNAME>
+            <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+            <AMOUNT>-{ledger_amt:g}</AMOUNT>
+          </LEDGERENTRIES.LIST>"""
+            )
+    round_off = float(po_payload.get("round_off") or 0)
+    if round_off != 0:
+        is_pos = "Yes" if round_off > 0 else "No"
+        amt_str = f"-{round_off:g}" if round_off > 0 else f"{abs(round_off):g}"
+        extra_ledger_entries.append(
+            f"""<LEDGERENTRIES.LIST>
+            <LEDGERNAME>Round Off</LEDGERNAME>
+            <ISDEEMEDPOSITIVE>{is_pos}</ISDEEMEDPOSITIVE>
+            <AMOUNT>{amt_str}</AMOUNT>
+          </LEDGERENTRIES.LIST>"""
+        )
+
     envelope = f"""<ENVELOPE>
   <HEADER>
     <VERSION>1</VERSION>
@@ -678,6 +743,7 @@ def create_tally_purchase_order(po_payload: dict) -> dict:
           <REFERENCE>{xml_escape(po_number)}</REFERENCE>
           <NARRATION>{xml_escape(narration)}</NARRATION>
           {"".join(inventory_xml_list)}
+          {"".join(extra_ledger_entries)}
         </VOUCHER>
       </TALLYMESSAGE>
     </DATA>
@@ -704,6 +770,7 @@ def push_purchase_voucher_to_tally(
     items: Optional[List[dict]] = None,
     po_no: Optional[str] = None,
     stock_group: str = "STORE",
+    extra_charges: Optional[dict] = None,
 ) -> dict:
     _, company_name, purchase_ledger, _ = get_runtime_tally_config()
     try:
@@ -711,13 +778,14 @@ def push_purchase_voucher_to_tally(
     except Exception:
         tally_date = datetime.now().strftime("%Y%m%d")
 
-    sg_lower = (stock_group or "").lower()
+    sg_clean = (stock_group or "").strip() or "STORE"
+    sg_lower = sg_clean.lower()
     if "wood" in sg_lower:
-        godown_name, sg_clean = "Wood Department", "Wood Department"
+        godown_name = "Wood Department"
     elif "part" in sg_lower:
-        godown_name, sg_clean = "Parts", "Parts"
+        godown_name = "Parts"
     else:
-        godown_name, sg_clean = "Store", "STORE"
+        godown_name = "Store"
 
     try:
         create_tally_ledger(vendor_name or "Cash Vendor", "Sundry Creditors")
@@ -770,6 +838,37 @@ def push_purchase_voucher_to_tally(
         </ALLINVENTORYENTRIES.LIST>"""
         )
 
+    ec = extra_charges or {}
+    extra_ledger_xml = []
+    charge_ledgers = [
+        ("Freight Charges", float(ec.get("freight_charges") or 0)),
+        ("Packing Charges", float(ec.get("packing_charges") or 0)),
+        (str(ec.get("other_charges_label") or "Other Charges").strip() or "Other Charges", float(ec.get("other_charges") or 0)),
+        ("CGST", float(ec.get("cgst_amount") or 0)),
+        ("SGST", float(ec.get("sgst_amount") or 0)),
+        ("IGST", float(ec.get("igst_amount") or 0)),
+    ]
+    for ledger_name, ledger_amt in charge_ledgers:
+        if ledger_amt > 0:
+            extra_ledger_xml.append(
+                f"""<ALLLEDGERENTRIES.LIST>
+            <LEDGERNAME>{xml_escape(ledger_name)}</LEDGERNAME>
+            <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+            <AMOUNT>-{ledger_amt:g}</AMOUNT>
+          </ALLLEDGERENTRIES.LIST>"""
+            )
+    round_off_val = float(ec.get("round_off") or 0)
+    if round_off_val != 0:
+        is_pos = "Yes" if round_off_val > 0 else "No"
+        amt_str = f"-{round_off_val:g}" if round_off_val > 0 else f"{abs(round_off_val):g}"
+        extra_ledger_xml.append(
+            f"""<ALLLEDGERENTRIES.LIST>
+            <LEDGERNAME>Round Off</LEDGERNAME>
+            <ISDEEMEDPOSITIVE>{is_pos}</ISDEEMEDPOSITIVE>
+            <AMOUNT>{amt_str}</AMOUNT>
+          </ALLLEDGERENTRIES.LIST>"""
+        )
+
     final_amt = float(amount) if float(amount or 0) > 0 else computed_total
     full_narration = f"{narration} | PO Ref: {po_no}" if po_no else narration
     remote_id = f"AKFD-BILL-{invoice_number}-{uuid.uuid4().hex[:8]}"
@@ -802,6 +901,7 @@ def push_purchase_voucher_to_tally(
             <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
             <AMOUNT>{final_amt:g}</AMOUNT>
           </ALLLEDGERENTRIES.LIST>
+          {"".join(extra_ledger_xml)}
           {"".join(inventory_xml)}
         </VOUCHER>
       </TALLYMESSAGE>

@@ -2,8 +2,11 @@
 import { useEffect, useState } from "react";
 import { ArrowDownUp, RefreshCw, Search } from "lucide-react";
 import { apiFetch, formatINR } from "@/lib/api";
+import SearchableInput from "@/components/SearchableInput";
+import { useUiDialog } from "@/components/UiDialogProvider";
 
 export default function StockTab({ onStockChanged }) {
+  const { showAlert } = useUiDialog();
   const [items, setItems] = useState([]);
   const [totalValue, setTotalValue] = useState(0);
   const [movements, setMovements] = useState([]);
@@ -35,11 +38,11 @@ export default function StockTab({ onStockChanged }) {
     setSyncing(true);
     try {
       const res = await apiFetch("/api/tally/sync-stock", { method: "POST" });
-      alert(res.message);
+      await showAlert(res.message, "Stock Sync");
       await loadStock();
       onStockChanged?.();
     } catch (err) {
-      alert(err.message);
+      await showAlert(err.message, "Sync Error");
     } finally {
       setSyncing(false);
     }
@@ -64,7 +67,7 @@ export default function StockTab({ onStockChanged }) {
       await loadStock();
       onStockChanged?.();
     } catch (err) {
-      alert(err.message);
+      await showAlert(err.message, "Stock Adjustment Error");
     }
   }
 
@@ -90,12 +93,18 @@ export default function StockTab({ onStockChanged }) {
         <form onSubmit={handleAdjust} className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-6">
           <div className="sm:col-span-2">
             <label className="block font-mono text-[10px] uppercase tracking-wider text-muted">Item Name</label>
-            <input list="stock-adj-list" value={adjName} onChange={(e) => setAdjName(e.target.value)} required placeholder="Existing or new item..." className="mt-1 w-full border border-border bg-background px-3 py-2 text-sm focus:border-foreground focus:outline-none" />
-            <datalist id="stock-adj-list">
-              {items.map((i) => (
-                <option key={i.id} value={i.name} />
-              ))}
-            </datalist>
+            <SearchableInput
+              value={adjName}
+              onChange={setAdjName}
+              options={items.map((i) => ({
+                value: i.name,
+                label: i.name,
+                meta: `${i.stock_quantity} ${i.unit || "pcs"}`,
+              }))}
+              required
+              placeholder="Existing or new item..."
+              className="mt-1 w-full border border-border bg-background px-3 py-2 text-sm focus:border-foreground focus:outline-none"
+            />
           </div>
           <div>
             <label className="block font-mono text-[10px] uppercase tracking-wider text-muted">Action</label>

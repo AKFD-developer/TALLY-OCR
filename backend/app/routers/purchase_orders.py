@@ -1,3 +1,4 @@
+import re
 from datetime import datetime
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException
@@ -33,22 +34,72 @@ class POCreate(BaseModel):
     payment_terms: Optional[str] = ""
     remarks: Optional[str] = ""
     gst_percent: float = 18.0
+    gst_type: str = "CGST_SGST"  # CGST_SGST, IGST, NONE
+    freight_charges: float = 0.0
+    packing_charges: float = 0.0
+    other_charges: float = 0.0
+    other_charges_label: Optional[str] = ""
+    round_off: float = 0.0
     push_to_tally: bool = True
     items: List[POItemIn]
 
 
+def _split_po_pattern(num: str):
+    """
+    Dynamically split any PO number into (prefix, seq_int, width, suffix).
+    Handles financial-year suffixes like 'PO#0329/26-27' as well as 'PO/26-27/0050' or 'PO-2026-0001'.
+    """
+    s = str(num or "").strip()
+    if not s:
+        return None
+    # Prefer a numeric sequence before a trailing financial-year suffix like /26-27 or /2026-27
+    fy_m = re.match(r"^(.*?)(\d+)(/\d{2,4}-\d{2,4})$", s)
+    if fy_m:
+        return (fy_m.group(1), int(fy_m.group(2)), len(fy_m.group(2)), fy_m.group(3))
+    # Otherwise use the last numeric sequence in the PO string
+    last_m = re.match(r"^(.*?)(\d+)([^\d]*)$", s)
+    if last_m:
+        return (last_m.group(1), int(last_m.group(2)), len(last_m.group(2)), last_m.group(3))
+    return None
+
+
 def next_po_number(db: Session) -> str:
+    local_nums = [r[0] for r in db.query(PurchaseOrder.po_number).all() if r[0]]
+    tally_nums = []
+    try:
+        tally_nums = [p.get("po_number", "") for p in fetch_tally_purchase_orders(force_refresh=True) if p.get("po_number")]
+    except Exception:
+        tally_nums = []
+
+    # Determine the active (prefix, suffix) template from the latest Tally PO (or latest local PO)
+    template = None
+    for candidate in reversed(tally_nums):
+        parsed = _split_po_pattern(candidate)
+        if parsed:
+            template = (parsed[0], parsed[3])
+            break
+    if template is None:
+        for candidate in reversed(local_nums):
+            parsed = _split_po_pattern(candidate)
+            if parsed:
+                template = (parsed[0], parsed[3])
+                break
+
+    if template is not None:
+        tmpl_prefix, tmpl_suffix = template
+        max_seq = 0
+        max_width = 4
+        for num in tally_nums + local_nums:
+            parsed = _split_po_pattern(num)
+            if parsed and parsed[0] == tmpl_prefix and parsed[3] == tmpl_suffix:
+                seq, width = parsed[1], parsed[2]
+                if seq >= max_seq:
+                    max_seq = seq
+                    max_width = max(max_width, width)
+        return f"{tmpl_prefix}{max_seq + 1:0{max_width}d}{tmpl_suffix}"
+
     year = datetime.now().year
-    prefix = f"PO-{year}-"
-    rows = db.query(PurchaseOrder.po_number).filter(PurchaseOrder.po_number.like(f"{prefix}%")).all()
-    max_seq = 0
-    for (num,) in rows:
-        try:
-            seq = int(num.split("-")[-1])
-            max_seq = max(max_seq, seq)
-        except Exception:
-            pass
-    return f"{prefix}{max_seq + 1:04d}"
+    return f"PO-{year}-0001"
 
 
 def serialize_po(po: PurchaseOrder) -> dict:
@@ -66,6 +117,15 @@ def serialize_po(po: PurchaseOrder) -> dict:
         "payment_terms": po.payment_terms,
         "remarks": po.remarks,
         "gst_percent": po.gst_percent,
+        "gst_type": po.gst_type,
+        "cgst_amount": po.cgst_amount,
+        "sgst_amount": po.sgst_amount,
+        "igst_amount": po.igst_amount,
+        "freight_charges": po.freight_charges,
+        "packing_charges": po.packing_charges,
+        "other_charges": po.other_charges,
+        "other_charges_label": po.other_charges_label,
+        "round_off": po.round_off,
         "subtotal": po.subtotal,
         "gst_amount": po.gst_amount,
         "grand_total": po.grand_total,
@@ -87,6 +147,37 @@ def serialize_po(po: PurchaseOrder) -> dict:
                 "amount": it.amount,
             }
             for it in po.items
+        ],
+    }
+
+
+def _build_tally_po_payload(po: PurchaseOrder) -> dict:
+    return {
+        "po_number": po.po_number,
+        "po_date": po.po_date,
+        "supplier_name": po.supplier_name,
+        "ordered_for": po.ordered_for,
+        "remarks": po.remarks,
+        "gst_type": po.gst_type,
+        "cgst_amount": po.cgst_amount,
+        "sgst_amount": po.sgst_amount,
+        "igst_amount": po.igst_amount,
+        "freight_charges": po.freight_charges,
+        "packing_charges": po.packing_charges,
+        "other_charges": po.other_charges,
+        "other_charges_label": po.other_charges_label,
+        "round_off": po.round_off,
+        "grand_total": po.grand_total,
+        "items": [
+            {
+                "item_name": i.item_name,
+                "quantity": i.quantity,
+                "unit": i.unit,
+                "rate": i.rate,
+                "gst_percent": i.gst_percent,
+                "amount": i.amount,
+            }
+            for i in po.items
         ],
     }
 
@@ -122,6 +213,10 @@ def create_purchase_order(payload: POCreate, db: Session = Depends(get_db)):
         raise HTTPException(status_code=409, detail=f"PO Number {po_num} already exists.")
 
     po_date = (payload.po_date or "").strip() or datetime.now().strftime("%Y-%m-%d")
+    gst_type = (payload.gst_type or "CGST_SGST").strip().upper()
+    if gst_type not in {"CGST_SGST", "IGST", "NONE"}:
+        gst_type = "CGST_SGST"
+
     subtotal = 0.0
     gst_total = 0.0
     po_items = []
@@ -130,7 +225,7 @@ def create_purchase_order(payload: POCreate, db: Session = Depends(get_db)):
         qty = float(it.quantity or 0)
         rate = float(it.rate or 0)
         amt = round(qty * rate, 2)
-        item_gst = float(it.gst_percent if it.gst_percent is not None else payload.gst_percent)
+        item_gst = 0.0 if gst_type == "NONE" else float(it.gst_percent if it.gst_percent is not None else payload.gst_percent)
         subtotal += amt
         gst_total += round(amt * (item_gst / 100.0), 2)
         po_items.append(
@@ -146,9 +241,29 @@ def create_purchase_order(payload: POCreate, db: Session = Depends(get_db)):
             )
         )
 
+    freight = round(float(payload.freight_charges or 0), 2)
+    packing = round(float(payload.packing_charges or 0), 2)
+    other = round(float(payload.other_charges or 0), 2)
+    extra_charges = round(freight + packing + other, 2)
+    round_off = round(float(payload.round_off or 0), 2)
+
+    if gst_type != "NONE" and extra_charges > 0 and float(payload.gst_percent or 0) > 0:
+        gst_total += round(extra_charges * (float(payload.gst_percent) / 100.0), 2)
+
     subtotal = round(subtotal, 2)
     gst_total = round(gst_total, 2)
-    grand_total = round(subtotal + gst_total, 2)
+    if gst_type == "CGST_SGST":
+        cgst_amt = round(gst_total / 2.0, 2)
+        sgst_amt = round(gst_total - cgst_amt, 2)
+        igst_amt = 0.0
+    elif gst_type == "IGST":
+        cgst_amt = 0.0
+        sgst_amt = 0.0
+        igst_amt = gst_total
+    else:
+        cgst_amt = sgst_amt = igst_amt = 0.0
+
+    grand_total = round(subtotal + extra_charges + gst_total + round_off, 2)
 
     po = PurchaseOrder(
         po_number=po_num,
@@ -162,7 +277,16 @@ def create_purchase_order(payload: POCreate, db: Session = Depends(get_db)):
         delivery_terms=(payload.delivery_terms or "").strip(),
         payment_terms=(payload.payment_terms or "").strip(),
         remarks=(payload.remarks or "").strip(),
-        gst_percent=payload.gst_percent,
+        gst_percent=0.0 if gst_type == "NONE" else payload.gst_percent,
+        gst_type=gst_type,
+        cgst_amount=cgst_amt,
+        sgst_amount=sgst_amt,
+        igst_amount=igst_amt,
+        freight_charges=freight,
+        packing_charges=packing,
+        other_charges=other,
+        other_charges_label=(payload.other_charges_label or "").strip(),
+        round_off=round_off,
         subtotal=subtotal,
         gst_amount=gst_total,
         grand_total=grand_total,
@@ -173,25 +297,7 @@ def create_purchase_order(payload: POCreate, db: Session = Depends(get_db)):
     db.flush()
 
     if payload.push_to_tally:
-        res = create_tally_purchase_order(
-            {
-                "po_number": po.po_number,
-                "po_date": po.po_date,
-                "supplier_name": po.supplier_name,
-                "ordered_for": po.ordered_for,
-                "remarks": po.remarks,
-                "items": [
-                    {
-                        "item_name": i.item_name,
-                        "quantity": i.quantity,
-                        "unit": i.unit,
-                        "rate": i.rate,
-                        "amount": i.amount,
-                    }
-                    for i in po.items
-                ],
-            }
-        )
+        res = create_tally_purchase_order(_build_tally_po_payload(po))
         po.tally_synced = bool(res.get("success"))
         po.tally_voucher_number = res.get("tally_voucher_number")
         po.tally_error = None if po.tally_synced else res.get("message")
@@ -207,25 +313,7 @@ def push_po_to_tally(po_id: str, db: Session = Depends(get_db)):
     if not po:
         raise HTTPException(status_code=404, detail="Purchase Order not found.")
 
-    res = create_tally_purchase_order(
-        {
-            "po_number": po.po_number,
-            "po_date": po.po_date,
-            "supplier_name": po.supplier_name,
-            "ordered_for": po.ordered_for,
-            "remarks": po.remarks,
-            "items": [
-                {
-                    "item_name": i.item_name,
-                    "quantity": i.quantity,
-                    "unit": i.unit,
-                    "rate": i.rate,
-                    "amount": i.amount,
-                }
-                for i in po.items
-            ],
-        }
-    )
+    res = create_tally_purchase_order(_build_tally_po_payload(po))
     po.tally_synced = bool(res.get("success"))
     po.tally_voucher_number = res.get("tally_voucher_number")
     po.tally_error = None if po.tally_synced else res.get("message")

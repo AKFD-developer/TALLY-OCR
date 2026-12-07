@@ -2,8 +2,10 @@
 import { useEffect, useState } from "react";
 import { CheckCircle2, Globe, Server, X, XCircle } from "lucide-react";
 import { apiFetch } from "@/lib/api";
+import { useUiDialog } from "@/components/UiDialogProvider";
 
 export default function TallySettingsModal({ open, onClose, onSaved }) {
+  const { showAlert } = useUiDialog();
   const [tallyUrl, setTallyUrl] = useState("http://127.0.0.1:9000");
   const [tallyCompany, setTallyCompany] = useState("AKFD JOB WORK");
   const [purchaseLedger, setPurchaseLedger] = useState("Purchase Ledger");
@@ -63,7 +65,7 @@ export default function TallySettingsModal({ open, onClose, onSaved }) {
       onSaved?.();
       onClose();
     } catch (e) {
-      alert(e.message);
+      await showAlert(e.message, "Settings Error");
     } finally {
       setSaving(false);
     }

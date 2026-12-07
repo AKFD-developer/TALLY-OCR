@@ -23,6 +23,7 @@ class InvoiceItemIn(BaseModel):
     quantity: float = 1.0
     unit: str = "pcs"
     rate: float = 0.0
+    gst_percent: Optional[float] = None
     total: float = 0.0
 
 
@@ -34,6 +35,16 @@ class InvoiceSaveIn(BaseModel):
     po_id: Optional[str] = None
     po_number: Optional[str] = ""
     stock_group: str = "STORE"
+    gst_type: str = "CGST_SGST"
+    gst_percent: float = 18.0
+    cgst_amount: Optional[float] = None
+    sgst_amount: Optional[float] = None
+    igst_amount: Optional[float] = None
+    freight_charges: float = 0.0
+    packing_charges: float = 0.0
+    other_charges: float = 0.0
+    other_charges_label: Optional[str] = ""
+    round_off: float = 0.0
     subtotal: float = 0.0
     gst_amount: float = 0.0
     total_amount: float = 0.0
@@ -57,6 +68,16 @@ def serialize_invoice(inv: ScannedInvoice) -> dict:
         "po_id": inv.po_id,
         "po_number": inv.po_number,
         "stock_group": inv.stock_group,
+        "gst_type": inv.gst_type,
+        "gst_percent": inv.gst_percent,
+        "cgst_amount": inv.cgst_amount,
+        "sgst_amount": inv.sgst_amount,
+        "igst_amount": inv.igst_amount,
+        "freight_charges": inv.freight_charges,
+        "packing_charges": inv.packing_charges,
+        "other_charges": inv.other_charges,
+        "other_charges_label": inv.other_charges_label,
+        "round_off": inv.round_off,
         "subtotal": inv.subtotal,
         "gst_amount": inv.gst_amount,
         "total_amount": inv.total_amount,
@@ -165,6 +186,29 @@ def save_and_process_invoice(payload: InvoiceSaveIn, db: Session = Depends(get_d
                 )
             )
 
+    gst_type = (payload.gst_type or "CGST_SGST").strip().upper()
+    if gst_type not in {"CGST_SGST", "IGST", "NONE"}:
+        gst_type = "CGST_SGST"
+
+    freight = round(float(payload.freight_charges or 0), 2)
+    packing = round(float(payload.packing_charges or 0), 2)
+    other = round(float(payload.other_charges or 0), 2)
+    round_off = round(float(payload.round_off or 0), 2)
+    gst_total = round(float(payload.gst_amount or 0), 2)
+
+    if gst_type == "CGST_SGST":
+        cgst_amt = round(float(payload.cgst_amount), 2) if payload.cgst_amount is not None else round(gst_total / 2.0, 2)
+        sgst_amt = round(float(payload.sgst_amount), 2) if payload.sgst_amount is not None else round(gst_total - cgst_amt, 2)
+        igst_amt = 0.0
+        gst_total = round(cgst_amt + sgst_amt, 2)
+    elif gst_type == "IGST":
+        cgst_amt = 0.0
+        sgst_amt = 0.0
+        igst_amt = round(float(payload.igst_amount), 2) if payload.igst_amount is not None else gst_total
+        gst_total = igst_amt
+    else:
+        cgst_amt = sgst_amt = igst_amt = gst_total = 0.0
+
     inv = ScannedInvoice(
         invoice_number=inv_num,
         invoice_date=inv_date,
@@ -173,8 +217,18 @@ def save_and_process_invoice(payload: InvoiceSaveIn, db: Session = Depends(get_d
         po_id=po.id if po else None,
         po_number=po_number,
         stock_group=payload.stock_group or "STORE",
+        gst_type=gst_type,
+        gst_percent=0.0 if gst_type == "NONE" else float(payload.gst_percent or 0),
+        cgst_amount=cgst_amt,
+        sgst_amount=sgst_amt,
+        igst_amount=igst_amt,
+        freight_charges=freight,
+        packing_charges=packing,
+        other_charges=other,
+        other_charges_label=(payload.other_charges_label or "").strip(),
+        round_off=round_off,
         subtotal=float(payload.subtotal or 0),
-        gst_amount=float(payload.gst_amount or 0),
+        gst_amount=gst_total,
         total_amount=float(payload.total_amount or 0),
         items_json=json.dumps(items_dicts),
         file_path=payload.file_path,
@@ -193,6 +247,16 @@ def save_and_process_invoice(payload: InvoiceSaveIn, db: Session = Depends(get_d
             items=items_dicts,
             po_no=po_number or None,
             stock_group=inv.stock_group,
+            extra_charges={
+                "freight_charges": inv.freight_charges,
+                "packing_charges": inv.packing_charges,
+                "other_charges": inv.other_charges,
+                "other_charges_label": inv.other_charges_label,
+                "cgst_amount": inv.cgst_amount,
+                "sgst_amount": inv.sgst_amount,
+                "igst_amount": inv.igst_amount,
+                "round_off": inv.round_off,
+            },
         )
         inv.tally_synced = bool(res.get("success"))
         inv.tally_error = None if inv.tally_synced else res.get("message")
@@ -223,6 +287,16 @@ def push_existing_invoice_to_tally(invoice_id: str, db: Session = Depends(get_db
         items=items,
         po_no=inv.po_number or None,
         stock_group=inv.stock_group,
+        extra_charges={
+            "freight_charges": inv.freight_charges,
+            "packing_charges": inv.packing_charges,
+            "other_charges": inv.other_charges,
+            "other_charges_label": inv.other_charges_label,
+            "cgst_amount": inv.cgst_amount,
+            "sgst_amount": inv.sgst_amount,
+            "igst_amount": inv.igst_amount,
+            "round_off": inv.round_off,
+        },
     )
     inv.tally_synced = bool(res.get("success"))
     inv.tally_error = None if inv.tally_synced else res.get("message")

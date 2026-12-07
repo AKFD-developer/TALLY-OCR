@@ -11,6 +11,7 @@ import {
   ShoppingCart,
 } from "lucide-react";
 import { apiFetch, formatINR } from "@/lib/api";
+import { useUiDialog } from "@/components/UiDialogProvider";
 import TallySettingsModal from "@/components/TallySettingsModal";
 import PurchaseOrdersTab from "@/components/PurchaseOrdersTab";
 import ProformaInvoicesTab from "@/components/ProformaInvoicesTab";
@@ -28,6 +29,7 @@ const NAV_ITEMS = [
 ];
 
 export default function HomePage() {
+  const { showAlert } = useUiDialog();
   const [activeTab, setActiveTab] = useState("dashboard");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [tallyStatus, setTallyStatus] = useState({
@@ -78,10 +80,10 @@ export default function HomePage() {
     try {
       const sRes = await apiFetch("/api/tally/sync-stock", { method: "POST" });
       const bRes = await apiFetch("/api/tally/sync-boms", { method: "POST" });
-      alert(`${sRes.message}\n${bRes.message}`);
+      await showAlert(`${sRes.message}\n${bRes.message}`, "Sync Complete");
       await refreshAll();
     } catch (err) {
-      alert(err.message);
+      await showAlert(err.message, "Sync Error");
     } finally {
       setSyncingAll(false);
     }

@@ -93,6 +93,16 @@ def parse_pdf_text_deterministically(file_path: str) -> Dict:
         "vendor_gst": gst_m.group(0) if gst_m else "",
         "invoice_number": inv_m.group(1).strip() if inv_m else "",
         "invoice_date": date_m.group(1).strip() if date_m else "",
+        "gst_type": "CGST_SGST",
+        "gst_percent": 18.0,
+        "cgst_amount": 0.0,
+        "sgst_amount": 0.0,
+        "igst_amount": 0.0,
+        "freight_charges": 0.0,
+        "packing_charges": 0.0,
+        "other_charges": 0.0,
+        "other_charges_label": "",
+        "round_off": 0.0,
         "subtotal": round(sum(i["total"] for i in items), 2) if items else total_amt,
         "gst_amount": 0.0,
         "total_amount": total_amt or round(sum(i["total"] for i in items), 2),
@@ -121,9 +131,13 @@ def scan_invoice_file(file_path: str) -> Dict:
             prompt = (
                 "Extract structured purchase invoice data from this document and return ONLY valid JSON with keys:\n"
                 '{"vendor_name": str, "vendor_gst": str, "invoice_number": str, "invoice_date": "YYYY-MM-DD", '
+                '"gst_type": "CGST_SGST" | "IGST" | "NONE", "gst_percent": float, '
+                '"cgst_amount": float, "sgst_amount": float, "igst_amount": float, '
+                '"freight_charges": float, "packing_charges": float, "other_charges": float, '
+                '"other_charges_label": str, "round_off": float, '
                 '"subtotal": float, "gst_amount": float, "total_amount": float, '
-                '"items": [{"item_name": str, "quantity": float, "unit": str, "rate": float, "total": float}]}\n'
-                "Exclude tax/freight/round-off lines from items. Use standard units (pcs, KG, Mtr, Sqft, Cft, Box, Set, LTR)."
+                '"items": [{"item_name": str, "quantity": float, "unit": str, "rate": float, "gst_percent": float, "total": float}]}\n'
+                "Put tax/freight/packing/loading/round-off into their dedicated fields and exclude them from items. Use standard units (pcs, KG, Mtr, Sqft, Cft, Box, Set, LTR)."
             )
 
             payload = {
@@ -167,6 +181,16 @@ def scan_invoice_file(file_path: str) -> Dict:
         "vendor_gst": "",
         "invoice_number": "",
         "invoice_date": "",
+        "gst_type": "CGST_SGST",
+        "gst_percent": 18.0,
+        "cgst_amount": 0.0,
+        "sgst_amount": 0.0,
+        "igst_amount": 0.0,
+        "freight_charges": 0.0,
+        "packing_charges": 0.0,
+        "other_charges": 0.0,
+        "other_charges_label": "",
+        "round_off": 0.0,
         "subtotal": 0.0,
         "gst_amount": 0.0,
         "total_amount": 0.0,

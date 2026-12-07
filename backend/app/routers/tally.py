@@ -9,6 +9,7 @@ from app.models import ProductBom, ProductBomComponent, StockItem, StockMovement
 from app.services.tally_service import (
     fetch_tally_boms,
     fetch_tally_ledgers,
+    fetch_tally_stock_groups,
     fetch_tally_stock_items,
     fetch_tally_suppliers,
     get_runtime_tally_config,
@@ -66,6 +67,19 @@ def update_settings(payload: TallySettingsUpdate, db: Session = Depends(get_db))
 @router.post("/test-connection")
 def test_connection(payload: TestConnectionRequest):
     return get_tally_status(custom_url=payload.tally_url, custom_company=payload.tally_company)
+
+
+@router.get("/stock-groups")
+def get_stock_groups(db: Session = Depends(get_db)):
+    try:
+        groups = fetch_tally_stock_groups()
+        if groups:
+            return {"groups": groups, "source": "tally"}
+    except Exception:
+        pass
+    rows = db.query(StockItem.tally_parent).distinct().all()
+    groups = sorted({r[0].strip() for r in rows if r[0] and r[0].strip()})
+    return {"groups": groups, "source": "local"}
 
 
 @router.post("/sync-stock")

@@ -2,8 +2,11 @@
 import { useEffect, useState } from "react";
 import { Plus, Printer, Trash2 } from "lucide-react";
 import { apiFetch, formatINR } from "@/lib/api";
+import SearchableInput from "@/components/SearchableInput";
+import { useUiDialog } from "@/components/UiDialogProvider";
 
 export default function ProformaInvoicesTab({ boms = [] }) {
+  const { showAlert, showConfirm } = useUiDialog();
   const [pis, setPis] = useState([]);
   const [piNumber, setPiNumber] = useState("");
   const [piDate, setPiDate] = useState(() => new Date().toISOString().slice(0, 10));
@@ -54,7 +57,7 @@ export default function ProformaInvoicesTab({ boms = [] }) {
   async function handleCreate(e) {
     e.preventDefault();
     const valid = items.filter((i) => i.product_name.trim());
-    if (!valid.length) return alert("Add at least one product.");
+    if (!valid.length) return showAlert("Add at least one product.", "Missing Products");
     setSaving(true);
     try {
       await apiFetch("/api/proforma", {
@@ -87,14 +90,14 @@ export default function ProformaInvoicesTab({ boms = [] }) {
       setItems([{ product_name: "", hsn_code: "", quantity: 1, unit: "pcs", rate: 0 }]);
       await loadPIs();
     } catch (err) {
-      alert(err.message);
+      await showAlert(err.message, "Error");
     } finally {
       setSaving(false);
     }
   }
 
   async function handleDelete(id) {
-    if (!confirm("Delete this Proforma Invoice?")) return;
+    if (!(await showConfirm("Delete this Proforma Invoice?", "Delete Proforma Invoice"))) return;
     await apiFetch(`/api/proforma/${id}`, { method: "DELETE" });
     loadPIs();
   }
@@ -143,7 +146,17 @@ export default function ProformaInvoicesTab({ boms = [] }) {
                 {items.map((it, idx) => (
                   <tr key={idx}>
                     <td className="p-2">
-                      <input list="pi-bom-products" value={it.product_name} onChange={(e) => updateItem(idx, "product_name", e.target.value)} placeholder="Product name..." className="w-full border border-border bg-background px-2.5 py-1.5 text-sm focus:border-foreground focus:outline-none" />
+                      <SearchableInput
+                        value={it.product_name}
+                        onChange={(val) => updateItem(idx, "product_name", val)}
+                        options={boms.map((b) => ({
+                          value: b.product_name,
+                          label: b.product_name,
+                          meta: b.base_unit || "pcs",
+                        }))}
+                        placeholder="Product name..."
+                        className="w-full border border-border bg-background px-2.5 py-1.5 text-sm focus:border-foreground focus:outline-none"
+                      />
                     </td>
                     <td className="p-2">
                       <input value={it.hsn_code} onChange={(e) => updateItem(idx, "hsn_code", e.target.value)} className="w-full border border-border bg-background px-2 py-1.5 font-mono text-xs focus:border-foreground focus:outline-none" />
@@ -169,11 +182,6 @@ export default function ProformaInvoicesTab({ boms = [] }) {
                 ))}
               </tbody>
             </table>
-            <datalist id="pi-bom-products">
-              {boms.map((b) => (
-                <option key={b.bom_id} value={b.product_name} />
-              ))}
-            </datalist>
           </div>
 
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
